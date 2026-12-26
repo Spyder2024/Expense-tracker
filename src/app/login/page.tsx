@@ -25,7 +25,7 @@ function LoginFormContent() {
     setIsConfigured(env.isConfigured);
 
     if (searchParams.get("error") === "auth_callback_failed") {
-      setErrorMsg("Authentication callback failed or link expired. Please try logging in again.");
+      setErrorMsg("Sign-in link expired or invalid. Please try again.");
     }
   }, [searchParams]);
 
@@ -36,7 +36,9 @@ function LoginFormContent() {
     setInfoMsg(null);
 
     if (!isConfigured) {
-      setErrorMsg("Supabase environment variables are missing. Please add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to your project environment variables.");
+      setErrorMsg(
+        "Supabase environment variables are missing. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel and redeploy."
+      );
       setLoading(false);
       return;
     }
@@ -44,13 +46,12 @@ function LoginFormContent() {
     try {
       if (mode === "signup") {
         if (!name.trim()) {
-          setErrorMsg("Please enter your full name.");
+          setErrorMsg("Please enter your name.");
           setLoading(false);
           return;
         }
-
         if (password.length < 6) {
-          setErrorMsg("Password must be at least 6 characters long.");
+          setErrorMsg("Password must be at least 6 characters.");
           setLoading(false);
           return;
         }
@@ -59,9 +60,7 @@ function LoginFormContent() {
           email: email.trim(),
           password,
           options: {
-            data: {
-              name: name.trim(),
-            },
+            data: { name: name.trim() },
             emailRedirectTo: `${window.location.origin}/auth/callback`,
           },
         });
@@ -72,7 +71,7 @@ function LoginFormContent() {
           router.push("/");
           router.refresh();
         } else {
-          setInfoMsg("Account registered successfully! Check your email for a confirmation link.");
+          setInfoMsg("Account created. Check your email for the confirmation link.");
         }
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -81,51 +80,51 @@ function LoginFormContent() {
         });
 
         if (error) {
-          if (error.message.includes("Invalid login credentials")) {
-            setErrorMsg("Incorrect email or password. Please check your credentials.");
-          } else {
-            setErrorMsg(error.message);
-          }
+          setErrorMsg(
+            error.message.includes("Invalid login credentials")
+              ? "Incorrect email or password."
+              : error.message
+          );
         } else if (data.session) {
           router.push("/");
           router.refresh();
         }
       }
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : "An unexpected error occurred. Please try again.");
+      setErrorMsg(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="w-full max-w-sm p-6 md:p-8 rounded-2xl border border-[#EAE8E3] dark:border-[#2D2D2D] bg-white dark:bg-[#1E1E1E]">
+    <div className="w-full max-w-sm p-7 rounded-2xl border border-border-subtle bg-surface">
       <div className="text-center mb-6">
-        <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-[#18181B]/5 dark:bg-[#F4F4F5]/10 border border-[#EAE8E3] dark:border-[#2D2D2D] flex items-center justify-center text-[#18181B] dark:text-[#F4F4F5]">
-          <Lock className="w-5 h-5" />
+        <div className="w-11 h-11 mx-auto mb-3 rounded-xl bg-butter text-[#262013] flex items-center justify-center font-bold text-lg">
+          M
         </div>
-        <h2 className="text-2xl font-semibold tracking-tight text-[#1A1A1A] dark:text-[#F4F4F5]">
-          {mode === "login" ? "Welcome Back" : "Create Account"}
-        </h2>
-        <p className="text-xs text-[#706E6B] dark:text-[#A1A1AA] mt-1 font-medium">
-          Student Money Tracker • Secure Auth
+        <h1 className="text-2xl font-semibold tracking-tight text-fg-primary">
+          {mode === "login" ? "Welcome back" : "Create account"}
+        </h1>
+        <p className="text-xs text-fg-muted mt-1">
+          Student Money Tracker
         </p>
       </div>
 
       {!isConfigured && (
-        <div className="mb-4 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/50 text-amber-800 dark:text-amber-300 text-xs space-y-1">
-          <p className="font-bold flex items-center gap-1.5">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-            Supabase Not Connected
+        <div className="mb-4 p-3.5 rounded-xl bg-butter-soft border border-border-strong text-fg-primary text-xs space-y-1">
+          <p className="font-semibold flex items-center gap-1.5">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            Supabase not connected
           </p>
-          <p className="text-[11px] leading-relaxed">
-            Add <code className="font-mono font-bold">NEXT_PUBLIC_SUPABASE_URL</code> and <code className="font-mono font-bold">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> in Vercel settings to enable authentication.
+          <p className="text-fg-muted leading-relaxed">
+            Set <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
+            <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> in your environment and redeploy.
           </p>
         </div>
       )}
 
-      {/* Tab Switcher */}
-      <div className="flex p-1 mb-6 rounded-xl bg-[#FAF9F6] dark:bg-[#121212] border border-[#EAE8E3]/80 dark:border-[#2D2D2D]/80">
+      <div className="flex p-1 mb-6 rounded-xl bg-surface-sunken border border-border-subtle">
         <button
           type="button"
           onClick={() => {
@@ -133,13 +132,13 @@ function LoginFormContent() {
             setErrorMsg(null);
             setInfoMsg(null);
           }}
-          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
+          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
             mode === "login"
-              ? "bg-white dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-[#F4F4F5] shadow-xs font-bold"
-              : "text-[#706E6B] dark:text-[#A1A1AA] hover:text-[#1A1A1A]"
+              ? "bg-surface text-fg-primary border border-border-subtle"
+              : "text-fg-muted hover:text-fg-primary"
           }`}
         >
-          Log In
+          Log in
         </button>
         <button
           type="button"
@@ -148,25 +147,25 @@ function LoginFormContent() {
             setErrorMsg(null);
             setInfoMsg(null);
           }}
-          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
+          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
             mode === "signup"
-              ? "bg-white dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-[#F4F4F5] shadow-xs font-bold"
-              : "text-[#706E6B] dark:text-[#A1A1AA] hover:text-[#1A1A1A]"
+              ? "bg-surface text-fg-primary border border-border-subtle"
+              : "text-fg-muted hover:text-fg-primary"
           }`}
         >
-          Sign Up
+          Sign up
         </button>
       </div>
 
       {errorMsg && (
-        <div className="mb-4 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-[#9E2A2B] dark:text-[#F87171] text-xs font-medium flex items-start gap-2">
+        <div className="mb-4 p-3 rounded-xl bg-negative-soft text-negative text-xs font-medium flex items-start gap-2">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {infoMsg && (
-        <div className="mb-4 p-3.5 rounded-xl bg-[#2E6F40]/10 border border-[#2E6F40]/30 text-[#2E6F40] dark:text-[#4ADE80] text-xs font-medium flex items-start gap-2">
+        <div className="mb-4 p-3 rounded-xl bg-positive-soft text-positive text-xs font-medium flex items-start gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
           <span>{infoMsg}</span>
         </div>
@@ -174,63 +173,57 @@ function LoginFormContent() {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {mode === "signup" && (
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1">
-              Full Name
-            </label>
+          <label className="block space-y-1.5">
+            <span className="text-xs font-medium text-fg-muted">Full name</span>
             <div className="relative">
-              <UserIcon className="w-4 h-4 absolute left-0 top-3 text-[#706E6B] dark:text-[#A1A1AA]" />
+              <UserIcon className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Alex Rivers"
-                className="w-full pl-7 pr-2 py-2.5 text-sm font-normal bg-transparent border-b border-[#EAE8E3] dark:border-[#2D2D2D] focus:border-[#18181B] dark:focus:border-[#F4F4F5] focus:outline-hidden text-[#1A1A1A] dark:text-[#F4F4F5]"
+                className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
               />
             </div>
-          </div>
+          </label>
         )}
 
-        <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1">
-            Email Address
-          </label>
+        <label className="block space-y-1.5">
+          <span className="text-xs font-medium text-fg-muted">Email address</span>
           <div className="relative">
-            <Mail className="w-4 h-4 absolute left-0 top-3 text-[#706E6B] dark:text-[#A1A1AA]" />
+            <Mail className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="student@university.edu"
-              className="w-full pl-7 pr-2 py-2.5 text-sm font-normal bg-transparent border-b border-[#EAE8E3] dark:border-[#2D2D2D] focus:border-[#18181B] dark:focus:border-[#F4F4F5] focus:outline-hidden text-[#1A1A1A] dark:text-[#F4F4F5]"
+              placeholder="you@university.edu"
+              className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
             />
           </div>
-        </div>
+        </label>
 
-        <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1">
-            Password
-          </label>
+        <label className="block space-y-1.5">
+          <span className="text-xs font-medium text-fg-muted">Password</span>
           <div className="relative">
-            <Lock className="w-4 h-4 absolute left-0 top-3 text-[#706E6B] dark:text-[#A1A1AA]" />
+            <Lock className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
             <input
               type="password"
               required
               minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full pl-7 pr-2 py-2.5 text-sm font-normal bg-transparent border-b border-[#EAE8E3] dark:border-[#2D2D2D] focus:border-[#18181B] dark:focus:border-[#F4F4F5] focus:outline-hidden text-[#1A1A1A] dark:text-[#F4F4F5]"
+              placeholder="At least 6 characters"
+              className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
             />
           </div>
-        </div>
+        </label>
 
         <button
           type="submit"
           disabled={loading}
-          className="w-full py-3 px-4 rounded-xl text-sm font-semibold bg-[#18181B] hover:bg-[#27272A] dark:bg-[#F4F4F5] dark:hover:bg-[#E4E4E7] text-white dark:text-[#121212] transition-all flex items-center justify-center gap-2 disabled:opacity-50 min-h-[44px] mt-2"
+          className="w-full py-3 px-4 rounded-xl text-sm font-semibold bg-brand-accent hover:bg-brand-accent-hover text-brand-accent-fg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 min-h-[44px] mt-2"
         >
           {loading ? (
             <>
@@ -238,7 +231,7 @@ function LoginFormContent() {
               <span>{mode === "login" ? "Logging in..." : "Creating account..."}</span>
             </>
           ) : (
-            <span>{mode === "login" ? "Log In" : "Sign Up"}</span>
+            <span>{mode === "login" ? "Log in" : "Create account"}</span>
           )}
         </button>
       </form>
@@ -248,11 +241,11 @@ function LoginFormContent() {
 
 export default function LoginPage() {
   return (
-    <div className="flex items-center justify-center min-h-[calc(100vh-8rem)] py-6 font-sans">
+    <div className="flex items-center justify-center min-h-[calc(100vh-8rem)] py-6">
       <Suspense
         fallback={
           <div className="flex items-center justify-center p-8">
-            <Loader2 className="w-6 h-6 animate-spin text-[#18181B] dark:text-[#F4F4F5]" />
+            <Loader2 className="w-6 h-6 animate-spin text-fg-primary" />
           </div>
         }
       >

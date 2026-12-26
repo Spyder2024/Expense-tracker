@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
   Plus,
@@ -11,16 +11,24 @@ import {
   ArrowDownLeft,
   X,
   Loader2,
-  User as UserIcon,
   FileText,
   Wallet,
   Building2,
+  UserPlus,
+  Copy,
+  Check,
 } from "lucide-react";
 
-interface UserProfile {
+interface PeerProfile {
   id: string;
   name: string;
-  email: string;
+  friend_code: string;
+}
+
+interface BankAccountOption {
+  id: string;
+  name: string;
+  balance: number;
 }
 
 interface DebtItem {
@@ -31,35 +39,42 @@ interface DebtItem {
   status: "Pending" | "Settled";
   description: string | null;
   created_at: string;
-  lender?: UserProfile;
-  borrower?: UserProfile;
+  lender?: PeerProfile;
+  borrower?: PeerProfile;
 }
 
 export default function DebtsPage() {
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [currentUser, setCurrentUser] = useState<PeerProfile | null>(null);
   const [debts, setDebts] = useState<DebtItem[]>([]);
+  const [friends, setFriends] = useState<PeerProfile[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"owed_to_me" | "i_owe">("owed_to_me");
   const [showSettled, setShowSettled] = useState(false);
 
-  // Add Debt Modal State
+  // Add Friend by ID inline state
+  const [friendIdInput, setFriendIdInput] = useState("");
+  const [addingFriend, setAddingFriend] = useState(false);
+  const [friendMsg, setFriendMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [copiedId, setCopiedId] = useState(false);
+
+  // Add Debt Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [debtType, setDebtType] = useState<"lender" | "borrower">("lender");
-  const [userQuery, setUserQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<UserProfile[]>([]);
-  const [selectedPeer, setSelectedPeer] = useState<UserProfile | null>(null);
+  const [friendSearch, setFriendSearch] = useState("");
+  const [selectedPeer, setSelectedPeer] = useState<PeerProfile | null>(null);
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [searching, setSearching] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Settle Up Modal State
+  // Settle Up Modal state
   const [settleModalDebt, setSettleModalDebt] = useState<DebtItem | null>(null);
   const [settleAccountType, setSettleAccountType] = useState<"Cash" | "Bank">("Bank");
+  const [settleBankId, setSettleBankId] = useState("");
   const [settlingId, setSettlingId] = useState<string | null>(null);
 
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   useEffect(() => {
     initData();
@@ -68,79 +83,120 @@ export default function DebtsPage() {
   async function initData() {
     setLoading(true);
     const { data: authData } = await supabase.auth.getUser();
-    if (!authData.user) {
+    const user = authData.user;
+    if (!user) {
       setLoading(false);
       return;
     }
 
-    const userId = authData.user.id;
-    setCurrentUser({
-      id: userId,
-      name: authData.user.user_metadata?.name || "Me",
-      email: authData.user.email || "",
-    });
+    const userId = user.id;
 
-    await fetchDebts(userId);
+    // Parallel fetch — single fast round trip
+    const [meRes, debtsRes, friendshipsRes, banksRes] = await Promise.all([
+      supabase.from("users").select("id, name, friend_code").eq("id", userId).maybeSingle(),
+      supabase
+        .from("debts")
+        .select("id, lender_id, borrower_id, amount, status, description, created_at")
+        .or(`lender_id.eq.${userId},borrower_id.eq.${userId}`)
+        .order("created_at", { ascending: false }),
+      supabase.from("friendships").select("friend_id").eq("user_id", userId),
+      supabase
+        .from("bank_accounts")
+        .select("id, name, balance")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: true }),
+    ]);
+
+    const me: PeerProfile = (meRes.data as PeerProfile) ?? {
+      id: userId,
+      name: user.user_metadata?.name || "Me",
+      friend_code: "—",
+    };
+    setCurrentUser(me);
+
+    const banks = (banksRes.data ?? []).map((b) => ({
+      id: b.id,
+      name: b.name,
+      balance: Number(b.balance ?? 0),
+    }));
+    setBankAccounts(banks);
+    if (banks.length > 0) setSettleBankId(banks[0].id);
+
+    const friendIds = (friendshipsRes.data ?? []).map((f) => f.friend_id);
+    const debtRows = debtsRes.data ?? [];
+    const neededUserIds = Array.from(
+      new Set([
+        ...friendIds,
+        ...debtRows.flatMap((d) => [d.lender_id, d.borrower_id]),
+      ])
+    ).filter((id) => id !== userId);
+
+    const userMap = new Map<string, PeerProfile>([[userId, me]]);
+    if (neededUserIds.length > 0) {
+      const { data: usersData } = await supabase
+        .from("users")
+        .select("id, name, friend_code")
+        .in("id", neededUserIds);
+      for (const u of usersData ?? []) {
+        userMap.set(u.id, u as PeerProfile);
+      }
+    }
+
+    const friendList = friendIds
+      .map((id) => userMap.get(id))
+      .filter((u): u is PeerProfile => Boolean(u))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    setFriends(friendList);
+
+    setDebts(
+      debtRows.map((d) => ({
+        ...d,
+        status: d.status as "Pending" | "Settled",
+        lender: userMap.get(d.lender_id),
+        borrower: userMap.get(d.borrower_id),
+      }))
+    );
+
     setLoading(false);
   }
 
-  async function fetchDebts(userId: string) {
-    const { data, error } = await supabase
-      .from("debts")
-      .select("*")
-      .or(`lender_id.eq.${userId},borrower_id.eq.${userId}`)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      console.error("Error fetching debts:", error);
-      return;
+  async function handleCopyMyId() {
+    if (!currentUser?.friend_code || currentUser.friend_code === "—") return;
+    try {
+      await navigator.clipboard.writeText(currentUser.friend_code);
+      setCopiedId(true);
+      window.setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      // ignore
     }
-
-    if (!data || data.length === 0) {
-      setDebts([]);
-      return;
-    }
-
-    const peerUserIds = Array.from(
-      new Set(data.flatMap((d) => [d.lender_id, d.borrower_id]))
-    );
-
-    const { data: usersData } = await supabase
-      .from("users")
-      .select("id, name, email")
-      .in("id", peerUserIds);
-
-    const userMap = new Map<string, UserProfile>();
-    usersData?.forEach((u) => userMap.set(u.id, u as UserProfile));
-
-    const enrichedDebts: DebtItem[] = data.map((item) => ({
-      ...item,
-      lender: userMap.get(item.lender_id),
-      borrower: userMap.get(item.borrower_id),
-    }));
-
-    setDebts(enrichedDebts);
   }
 
-  async function handleSearchUsers(query: string) {
-    setUserQuery(query);
-    if (!query.trim() || query.length < 2) {
-      setSearchResults([]);
+  async function handleAddFriendById(e: React.FormEvent) {
+    e.preventDefault();
+    const code = friendIdInput.trim().toUpperCase();
+    if (!code) return;
+
+    setAddingFriend(true);
+    setFriendMsg(null);
+    const { data, error } = await supabase.rpc("add_friend_by_code", { p_code: code });
+    setAddingFriend(false);
+
+    if (error) {
+      setFriendMsg({ type: "err", text: error.message });
       return;
     }
 
-    setSearching(true);
-    const { data, error } = await supabase
-      .from("users")
-      .select("id, name, email")
-      .ilike("email", `%${query.trim()}%`)
-      .neq("id", currentUser?.id || "")
-      .limit(5);
-
-    if (!error && data) {
-      setSearchResults(data as UserProfile[]);
+    const added = (Array.isArray(data) ? data[0] : data) as PeerProfile | undefined;
+    if (added) {
+      setFriends((prev) =>
+        prev.some((f) => f.id === added.id)
+          ? prev
+          : [...prev, added].sort((a, b) => a.name.localeCompare(b.name))
+      );
+      setSelectedPeer(added);
+      setFriendIdInput("");
+      setFriendMsg({ type: "ok", text: `Added ${added.name} (${added.friend_code}).` });
     }
-    setSearching(false);
   }
 
   async function handleAddDebt(e: React.FormEvent) {
@@ -148,23 +204,19 @@ export default function DebtsPage() {
     setErrorMsg(null);
 
     if (!selectedPeer) {
-      setErrorMsg("Please select a user by searching their email.");
+      setErrorMsg("Select a saved friend first (or add one using their Friend ID).");
       return;
     }
 
     const parsedAmount = parseFloat(amount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
-      setErrorMsg("Please enter a valid amount greater than ₹0.");
+    if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
+      setErrorMsg("Enter an amount greater than ₹0.");
       return;
     }
 
-    if (!currentUser) {
-      setErrorMsg("User session not found.");
-      return;
-    }
+    if (!currentUser) return;
 
     setSubmitting(true);
-
     const lender_id = debtType === "lender" ? currentUser.id : selectedPeer.id;
     const borrower_id = debtType === "lender" ? selectedPeer.id : currentUser.id;
 
@@ -177,98 +229,67 @@ export default function DebtsPage() {
         description: description.trim() || null,
         status: "Pending",
       })
-      .select()
+      .select("id, lender_id, borrower_id, amount, status, description, created_at")
       .single();
 
     if (error) {
       setErrorMsg(error.message);
     } else if (data) {
-      const newDebtItem: DebtItem = {
-        ...data,
-        lender: debtType === "lender" ? currentUser : selectedPeer,
-        borrower: debtType === "lender" ? selectedPeer : currentUser,
-      };
-
-      setDebts((prev) => [newDebtItem, ...prev]);
+      setDebts((prev) => [
+        {
+          ...data,
+          status: data.status as "Pending" | "Settled",
+          lender: debtType === "lender" ? currentUser : selectedPeer,
+          borrower: debtType === "lender" ? selectedPeer : currentUser,
+        },
+        ...prev,
+      ]);
       setIsModalOpen(false);
       resetModalForm();
     }
-
     setSubmitting(false);
   }
 
   async function handleConfirmSettleUp() {
     if (!settleModalDebt || !currentUser) return;
+    if (settleModalDebt.lender_id !== currentUser.id) {
+      setErrorMsg("Only the lender can confirm receipt of repayment.");
+      setSettleModalDebt(null);
+      return;
+    }
 
     const debtId = settleModalDebt.id;
-    const isLender = settleModalDebt.lender_id === currentUser.id;
-    const debtAmount = Number(settleModalDebt.amount);
-
-    // Enforce security authorization: only the creditor/lender can confirm receipt of repayment
-    if (!isLender) {
-      setErrorMsg("Only the creditor/lender can confirm receipt of repayment.");
-      setSettleModalDebt(null);
-      return;
-    }
-
     setSettlingId(debtId);
 
-    // 1. Update status in Debts table
-    const { error: debtErr } = await supabase
-      .from("debts")
-      .update({ status: "Settled" })
-      .eq("id", debtId);
+    const { error } = await supabase.rpc("settle_debt", {
+      p_debt_id: debtId,
+      p_account_type: settleAccountType,
+      p_bank_account_id: settleAccountType === "Bank" && settleBankId ? settleBankId : null,
+    });
 
-    if (debtErr) {
-      console.error("Error settling debt:", debtErr);
-      setErrorMsg(debtErr.message || "Failed to settle debt.");
-      setSettlingId(null);
-      setSettleModalDebt(null);
-      return;
+    if (error) {
+      setErrorMsg(error.message);
+    } else {
+      setDebts((prev) =>
+        prev.map((item) => (item.id === debtId ? { ...item, status: "Settled" } : item))
+      );
+      if (settleAccountType === "Bank" && settleBankId) {
+        setBankAccounts((prev) =>
+          prev.map((b) =>
+            b.id === settleBankId
+              ? { ...b, balance: b.balance + Number(settleModalDebt.amount) }
+              : b
+          )
+        );
+      }
     }
-
-    // 2. Adjust User_Accounts balance (creditor deposits repayment)
-    try {
-      const { data: accData } = await supabase
-        .from("user_accounts")
-        .select("*")
-        .eq("user_id", currentUser.id)
-        .maybeSingle();
-
-      const currentCash = accData ? Number(accData.cash_balance) : 1500;
-      const currentBank = accData ? Number(accData.bank_balance) : 12000;
-
-      let newCash = currentCash;
-      let newBank = currentBank;
-
-      // Lender received repayment -> increment account balance
-      if (settleAccountType === "Cash") newCash += debtAmount;
-      else newBank += debtAmount;
-
-      await supabase.from("user_accounts").upsert({
-        user_id: currentUser.id,
-        cash_balance: newCash,
-        bank_balance: newBank,
-        updated_at: new Date().toISOString(),
-      });
-    } catch (accErr) {
-      console.error("Error updating user balance on settlement:", accErr);
-    }
-
-    // 3. Update UI state
-    setDebts((prev) =>
-      prev.map((item) =>
-        item.id === debtId ? { ...item, status: "Settled" } : item
-      )
-    );
 
     setSettlingId(null);
     setSettleModalDebt(null);
   }
 
   function resetModalForm() {
-    setUserQuery("");
-    setSearchResults([]);
+    setFriendSearch("");
     setSelectedPeer(null);
     setAmount("");
     setDescription("");
@@ -276,128 +297,192 @@ export default function DebtsPage() {
     setErrorMsg(null);
   }
 
-  const owedToMeDebts = debts.filter(
-    (d) => d.lender_id === currentUser?.id
-  );
-  const iOweDebts = debts.filter(
-    (d) => d.borrower_id === currentUser?.id
-  );
+  const filteredFriends = useMemo(() => {
+    const q = friendSearch.trim().toLowerCase();
+    if (!q) return friends;
+    return friends.filter(
+      (f) => f.name.toLowerCase().includes(q) || f.friend_code.toLowerCase().includes(q)
+    );
+  }, [friends, friendSearch]);
+
+  const { owedToMeDebts, iOweDebts, totalOwedToMe, totalIOwe } = useMemo(() => {
+    const owedList: DebtItem[] = [];
+    const oweList: DebtItem[] = [];
+    let owedSum = 0;
+    let oweSum = 0;
+
+    for (const d of debts) {
+      if (d.lender_id === currentUser?.id) {
+        owedList.push(d);
+        if (d.status === "Pending") owedSum += Number(d.amount);
+      } else if (d.borrower_id === currentUser?.id) {
+        oweList.push(d);
+        if (d.status === "Pending") oweSum += Number(d.amount);
+      }
+    }
+    return {
+      owedToMeDebts: owedList,
+      iOweDebts: oweList,
+      totalOwedToMe: owedSum,
+      totalIOwe: oweSum,
+    };
+  }, [debts, currentUser?.id]);
 
   const activeDebtsList = activeTab === "owed_to_me" ? owedToMeDebts : iOweDebts;
-  const filteredDebts = activeDebtsList.filter(
-    (d) => showSettled || d.status === "Pending"
-  );
-
-  const totalOwedToMe = owedToMeDebts
-    .filter((d) => d.status === "Pending")
-    .reduce((sum, d) => sum + Number(d.amount), 0);
-
-  const totalIOwe = iOweDebts
-    .filter((d) => d.status === "Pending")
-    .reduce((sum, d) => sum + Number(d.amount), 0);
+  const filteredDebts = activeDebtsList.filter((d) => showSettled || d.status === "Pending");
 
   return (
-    <div className="space-y-6 font-sans">
-      {/* Header & Stats summary */}
-      <div className="p-6 md:p-8 rounded-2xl border border-[#EAE8E3] dark:border-[#2D2D2D] bg-white dark:bg-[#1E1E1E] space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <h2 className="text-2xl font-semibold tracking-tight text-[#1A1A1A] dark:text-[#F4F4F5]">
-            Peer Ledger & Shared Debts
-          </h2>
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#18181B] hover:bg-[#27272A] dark:bg-[#F4F4F5] dark:hover:bg-[#E4E4E7] text-white dark:text-[#121212] text-sm font-semibold transition-all shadow-xs min-h-[44px]"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>Add Debt Record</span>
-          </button>
+    <div className="space-y-6">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-fg-primary">
+            Debts & Friends
+          </h1>
+          <p className="text-sm text-fg-muted mt-1">
+            Add a friend once by Friend ID, then tag them by name anytime.
+          </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
-          <div className="p-4 rounded-xl border border-[#2E6F40]/30 dark:border-[#4ADE80]/30 bg-[#2E6F40]/5 dark:bg-[#4ADE80]/10">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#2E6F40] dark:text-[#4ADE80] flex items-center gap-1">
-              <ArrowDownLeft className="w-3.5 h-3.5" />
-              Owed to Me
-            </span>
-            <p className="text-2xl md:text-3xl font-semibold tracking-tight tabular-nums mt-1 text-[#2E6F40] dark:text-[#4ADE80]">
-              +₹{totalOwedToMe.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </p>
-          </div>
+        <button
+          onClick={() => setIsModalOpen(true)}
+          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-brand-accent hover:bg-brand-accent-hover text-brand-accent-fg text-sm font-semibold transition-colors min-h-[44px] shrink-0"
+        >
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>Log debt</span>
+        </button>
+      </header>
 
-          <div className="p-4 rounded-xl border border-[#9E2A2B]/30 dark:border-[#F87171]/30 bg-[#9E2A2B]/5 dark:bg-[#F87171]/10">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#9E2A2B] dark:text-[#F87171] flex items-center gap-1">
-              <ArrowUpRight className="w-3.5 h-3.5" />
-              I Owe
-            </span>
-            <p className="text-2xl md:text-3xl font-semibold tracking-tight tabular-nums mt-1 text-[#9E2A2B] dark:text-[#F87171]">
-              -₹{totalIOwe.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </p>
-          </div>
+      {/* Totals Strip */}
+      <div className="grid grid-cols-2 gap-4">
+        <div className="p-5 rounded-2xl border border-border-subtle bg-positive-soft">
+          <span className="text-xs font-semibold text-positive flex items-center gap-1">
+            <ArrowDownLeft className="w-3.5 h-3.5" />
+            Owed to me
+          </span>
+          <p className="text-2xl md:text-3xl font-semibold tracking-tight tabular-nums mt-1 text-positive">
+            +₹{totalOwedToMe.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </p>
+        </div>
+
+        <div className="p-5 rounded-2xl border border-border-subtle bg-negative-soft">
+          <span className="text-xs font-semibold text-negative flex items-center gap-1">
+            <ArrowUpRight className="w-3.5 h-3.5" />
+            I owe
+          </span>
+          <p className="text-2xl md:text-3xl font-semibold tracking-tight tabular-nums mt-1 text-negative">
+            -₹{totalIOwe.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </p>
         </div>
       </div>
 
-      {/* Main Debts View Tabs */}
-      <div className="p-6 rounded-2xl border border-[#EAE8E3] dark:border-[#2D2D2D] bg-white dark:bg-[#1E1E1E] space-y-4">
-        {/* Tab Switcher */}
-        <div className="flex p-1 rounded-xl bg-[#FAF9F6] dark:bg-[#121212] border border-[#EAE8E3]/80 dark:border-[#2D2D2D]/80">
+      {/* Add Friend by ID Bar */}
+      <section className="p-5 rounded-2xl border border-border-subtle bg-surface space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <UserPlus className="w-4 h-4 text-fg-muted" />
+            <h2 className="text-sm font-semibold text-fg-primary">Add a friend by ID</h2>
+          </div>
+          {currentUser?.friend_code && currentUser.friend_code !== "—" && (
+            <button
+              type="button"
+              onClick={handleCopyMyId}
+              className="inline-flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg-primary transition-colors"
+            >
+              <span>Your ID:</span>
+              <code className="font-mono font-semibold text-fg-primary bg-butter-soft px-2 py-0.5 rounded-md">
+                {currentUser.friend_code}
+              </code>
+              {copiedId ? <Check className="w-3.5 h-3.5 text-positive" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handleAddFriendById} className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="text"
+            placeholder="Enter friend's ID (e.g. SMT-ABC123)"
+            value={friendIdInput}
+            onChange={(e) => setFriendIdInput(e.target.value.toUpperCase())}
+            className="flex-1 px-3.5 py-2.5 rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-sm font-mono uppercase tracking-wide text-fg-primary placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-fg-muted/70 min-h-[44px]"
+          />
           <button
-            onClick={() => setActiveTab("owed_to_me")}
-            className={`flex-1 py-2.5 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-              activeTab === "owed_to_me"
-                ? "bg-white dark:bg-[#1E1E1E] text-[#2E6F40] dark:text-[#4ADE80] shadow-xs font-bold"
-                : "text-[#706E6B] dark:text-[#A1A1AA] hover:text-[#1A1A1A] dark:hover:text-[#F4F4F5]"
+            type="submit"
+            disabled={addingFriend || !friendIdInput.trim()}
+            className="px-4 py-2.5 rounded-xl bg-brand-accent hover:bg-brand-accent-hover text-brand-accent-fg text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 min-h-[44px] shrink-0"
+          >
+            {addingFriend ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
+            <span>Add friend</span>
+          </button>
+        </form>
+
+        {friendMsg && (
+          <p
+            className={`text-xs font-medium ${
+              friendMsg.type === "ok" ? "text-positive" : "text-negative"
             }`}
           >
-            <span>Owed to Me</span>
-            <span className="tabular-nums opacity-80">
-              (₹{totalOwedToMe.toFixed(0)})
-            </span>
+            {friendMsg.text}
+          </p>
+        )}
+      </section>
+
+      {/* Ledger Tabs & List */}
+      <section className="p-6 rounded-2xl border border-border-subtle bg-surface space-y-4">
+        <div className="flex p-1 rounded-xl bg-surface-sunken border border-border-subtle">
+          <button
+            onClick={() => setActiveTab("owed_to_me")}
+            className={`flex-1 py-2.5 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+              activeTab === "owed_to_me"
+                ? "bg-surface text-positive border border-border-subtle"
+                : "text-fg-muted hover:text-fg-primary"
+            }`}
+          >
+            <span>Owed to me</span>
+            <span className="tabular-nums opacity-80">(₹{totalOwedToMe.toFixed(0)})</span>
           </button>
           <button
             onClick={() => setActiveTab("i_owe")}
-            className={`flex-1 py-2.5 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+            className={`flex-1 py-2.5 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
               activeTab === "i_owe"
-                ? "bg-white dark:bg-[#1E1E1E] text-[#9E2A2B] dark:text-[#F87171] shadow-xs font-bold"
-                : "text-[#706E6B] dark:text-[#A1A1AA] hover:text-[#1A1A1A] dark:hover:text-[#F4F4F5]"
+                ? "bg-surface text-negative border border-border-subtle"
+                : "text-fg-muted hover:text-fg-primary"
             }`}
           >
-            <span>I Owe</span>
-            <span className="tabular-nums opacity-80">
-              (₹{totalIOwe.toFixed(0)})
-            </span>
+            <span>I owe</span>
+            <span className="tabular-nums opacity-80">(₹{totalIOwe.toFixed(0)})</span>
           </button>
         </div>
 
-        {/* Show Settled Checkbox Filter */}
         <div className="flex items-center justify-end">
-          <label className="flex items-center gap-2 text-xs font-medium text-[#706E6B] dark:text-[#A1A1AA] cursor-pointer select-none">
+          <label className="flex items-center gap-2 text-xs font-medium text-fg-muted cursor-pointer select-none">
             <input
               type="checkbox"
               checked={showSettled}
               onChange={(e) => setShowSettled(e.target.checked)}
-              className="rounded border-[#EAE8E3] dark:border-[#2D2D2D] text-[#18181B] focus:ring-[#18181B] h-3.5 w-3.5"
+              className="rounded border-border-subtle h-3.5 w-3.5"
             />
-            <span>Show Settled Records</span>
+            <span>Show settled records</span>
           </label>
         </div>
 
-        {/* Debt Items List */}
         {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="w-6 h-6 animate-spin text-[#18181B] dark:text-[#F4F4F5]" />
+          <div className="space-y-3 py-2">
+            {[1, 2].map((i) => (
+              <div key={i} className="h-16 rounded-xl bg-surface-sunken animate-pulse" />
+            ))}
           </div>
         ) : filteredDebts.length === 0 ? (
-          <div className="text-center py-10 px-4 rounded-xl border border-dashed border-[#EAE8E3] dark:border-[#2D2D2D]">
-            <Clock className="w-8 h-8 mx-auto text-[#706E6B] dark:text-[#A1A1AA] mb-2 opacity-60" />
-            <p className="text-base font-semibold text-[#1A1A1A] dark:text-[#F4F4F5]">
+          <div className="text-center py-10 px-4 rounded-xl bg-surface-sunken/50 border border-dashed border-border-subtle">
+            <Clock className="w-7 h-7 mx-auto text-fg-muted mb-2 opacity-70" />
+            <p className="text-sm font-semibold text-fg-primary">
               No {activeTab === "owed_to_me" ? "debts owed to you" : "debts you owe"}
             </p>
-            <p className="text-sm font-medium text-[#706E6B] dark:text-[#A1A1AA] mt-1">
-              Tap "+ Add Debt Record" to log a new peer transaction.
+            <p className="text-xs text-fg-muted mt-1">
+              Click &quot;Log debt&quot; to record a shared expense with a saved friend.
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-[#EAE8E3]/60 dark:divide-[#2D2D2D]/60">
+          <div className="divide-y divide-border-subtle">
             {filteredDebts.map((debt) => {
               const isLender = debt.lender_id === currentUser?.id;
               const peer = isLender ? debt.borrower : debt.lender;
@@ -406,159 +491,157 @@ export default function DebtsPage() {
               return (
                 <div
                   key={debt.id}
-                  className={`py-4 flex items-center justify-between gap-3 ${
-                    isSettled ? "opacity-50" : ""
+                  className={`py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    isSettled ? "opacity-55" : ""
                   }`}
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shrink-0 border ${
+                      className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm shrink-0 border border-border-subtle ${
                         isSettled
-                          ? "bg-[#FAF9F6] dark:bg-[#121212] text-[#706E6B] border-[#EAE8E3] dark:border-[#2D2D2D]"
+                          ? "bg-surface-sunken text-fg-muted"
                           : isLender
-                          ? "bg-[#2E6F40]/10 text-[#2E6F40] dark:text-[#4ADE80] border-[#2E6F40]/20"
-                          : "bg-[#9E2A2B]/10 text-[#9E2A2B] dark:text-[#F87171] border-[#9E2A2B]/20"
+                          ? "bg-positive-soft text-positive"
+                          : "bg-negative-soft text-negative"
                       }`}
                     >
-                      {peer?.name ? peer.name.charAt(0).toUpperCase() : "?"}
+                      {(peer?.name || "?").charAt(0).toUpperCase()}
                     </div>
-
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#1A1A1A] dark:text-[#F4F4F5] truncate">
-                        {peer?.name || peer?.email || "Unknown Peer"}
+                      <p className="text-sm font-semibold text-fg-primary truncate">
+                        {peer?.name || "Unknown peer"}
                       </p>
-                      <p className="text-xs font-normal text-[#706E6B] dark:text-[#A1A1AA] truncate mt-0.5">
-                        {debt.description || (isLender ? "Borrowed from you" : "You borrowed")}
+                      <p className="text-xs text-fg-muted font-mono">
+                        {peer?.friend_code || "—"}
                       </p>
+                      {debt.description && (
+                        <p className="text-xs text-fg-muted truncate mt-0.5">{debt.description}</p>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <div className="text-right">
-                      <p
+                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                    <div className="text-left sm:text-right">
+                      <span
                         className={`text-base font-semibold tabular-nums ${
                           isSettled
-                            ? "text-[#706E6B] dark:text-[#A1A1AA] line-through"
+                            ? "text-fg-muted line-through"
                             : isLender
-                            ? "text-[#2E6F40] dark:text-[#4ADE80]"
-                            : "text-[#9E2A2B] dark:text-[#F87171]"
+                            ? "text-positive"
+                            : "text-negative"
                         }`}
                       >
-                        {isLender ? "+" : "-"}₹{Number(debt.amount).toFixed(2)}
-                      </p>
-
-                      <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                          isSettled
-                            ? "bg-[#FAF9F6] dark:bg-[#121212] text-[#706E6B] dark:text-[#A1A1AA]"
-                            : "bg-[#706E6B]/15 text-[#706E6B] dark:text-[#A1A1AA]"
-                        }`}
-                      >
-                        {isSettled ? (
-                          <>
-                            <CheckCircle2 className="w-3 h-3 text-[#2E6F40] dark:text-[#4ADE80]" />
-                            Settled
-                          </>
-                        ) : (
-                          "Pending"
-                        )}
+                        {isLender ? "+" : "-"}₹{Number(debt.amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                      <span className="block text-[11px] font-medium text-fg-muted">
+                        {isSettled ? "Settled" : "Pending"}
                       </span>
                     </div>
 
-                    {/* Settle Up Action: Restricted to Creditor/Lender */}
-                    {!isSettled && (
-                      isLender ? (
+                    {!isSettled &&
+                      (isLender ? (
                         <button
                           onClick={() => setSettleModalDebt(debt)}
                           disabled={settlingId === debt.id}
-                          className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[#2E6F40] hover:bg-[#235832] dark:bg-[#4ADE80] dark:hover:bg-[#22C55E] text-white dark:text-[#121212] transition-colors flex items-center gap-1.5 disabled:opacity-50 min-h-[44px] shrink-0 focus-visible:ring-2 focus-visible:ring-[#2E6F40] dark:focus-visible:ring-[#4ADE80] focus-visible:outline-hidden"
-                          title="Confirm repayment received from borrower"
+                          className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-positive hover:bg-positive-hover text-positive-fg transition-colors flex items-center gap-1.5 disabled:opacity-50 min-h-[40px] shrink-0"
                         >
                           {settlingId === debt.id ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
                             <CheckCircle2 className="w-3.5 h-3.5" />
                           )}
-                          <span>Confirm Received</span>
+                          <span>Confirm received</span>
                         </button>
                       ) : (
-                        <span className="text-[11px] font-medium text-[#706E6B] dark:text-[#A1A1AA] bg-[#FAF9F6] dark:bg-[#121212] border border-[#EAE8E3] dark:border-[#2D2D2D] px-2.5 py-1.5 rounded-lg shrink-0">
-                          Awaiting Lender Confirmation
+                        <span className="text-[11px] font-medium text-fg-muted bg-surface-sunken border border-border-subtle px-2.5 py-1.5 rounded-lg shrink-0">
+                          Awaiting lender
                         </span>
-                      )
-                    )}
+                      ))}
                   </div>
                 </div>
               );
             })}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Settle Up Account Selection Modal */}
+      {/* Settle Up Modal (Lender Only) */}
       {settleModalDebt && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white dark:bg-[#1E1E1E] border border-[#EAE8E3] dark:border-[#2D2D2D] rounded-2xl p-6 space-y-5 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between border-b border-[#EAE8E3] dark:border-[#2D2D2D] pb-3">
-              <h3 className="text-xl font-semibold tracking-tight text-[#1A1A1A] dark:text-[#F4F4F5]">
-                Confirm Repayment Received
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-surface border border-border-subtle rounded-2xl p-6 space-y-5 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+              <h3 className="text-lg font-semibold tracking-tight text-fg-primary">
+                Confirm repayment received
               </h3>
               <button
                 onClick={() => setSettleModalDebt(null)}
                 aria-label="Close dialog"
-                className="p-2 rounded-lg text-[#706E6B] dark:text-[#A1A1AA] hover:bg-[#FAF9F6] dark:hover:bg-[#121212] transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center focus-visible:ring-2 focus-visible:ring-[#18181B] dark:focus-visible:ring-[#F4F4F5] focus-visible:outline-hidden"
+                className="p-2 rounded-lg text-fg-muted hover:bg-surface-sunken transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-3">
-              <p className="text-sm text-[#706E6B] dark:text-[#A1A1AA]">
-                Receiving repayment of <span className="font-semibold text-[#1A1A1A] dark:text-[#F4F4F5]">₹{Number(settleModalDebt.amount).toFixed(2)}</span> from{" "}
-                <span className="font-semibold text-[#1A1A1A] dark:text-[#F4F4F5]">
-                  {settleModalDebt.borrower?.name || settleModalDebt.borrower?.email || "peer"}
-                </span>
-                . Select which account to deposit the funds into:
+            <div className="space-y-4">
+              <p className="text-sm text-fg-muted">
+                Receiving{" "}
+                <strong className="font-semibold text-fg-primary tabular-nums">
+                  ₹{Number(settleModalDebt.amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </strong>{" "}
+                from <strong className="font-semibold text-fg-primary">{settleModalDebt.borrower?.name || "friend"}</strong>.
               </p>
 
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-2">
-                  Select Settlement Account
-                </label>
-                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#FAF9F6] dark:bg-[#121212] border border-[#EAE8E3] dark:border-[#2D2D2D]">
-                  <button
-                    type="button"
-                    onClick={() => setSettleAccountType("Bank")}
-                    className={`py-2.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                      settleAccountType === "Bank"
-                        ? "bg-white dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-[#F4F4F5] shadow-xs font-bold"
-                        : "text-[#706E6B] dark:text-[#A1A1AA]"
-                    }`}
-                  >
-                    <Building2 className="w-4 h-4" />
-                    <span>Bank Account</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSettleAccountType("Cash")}
-                    className={`py-2.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                      settleAccountType === "Cash"
-                        ? "bg-white dark:bg-[#1E1E1E] text-[#2E6F40] dark:text-[#4ADE80] shadow-xs font-bold"
-                        : "text-[#706E6B] dark:text-[#A1A1AA]"
-                    }`}
-                  >
-                    <Wallet className="w-4 h-4" />
-                    <span>Liquid Cash</span>
-                  </button>
-                </div>
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-surface-sunken border border-border-subtle">
+                <button
+                  type="button"
+                  onClick={() => setSettleAccountType("Bank")}
+                  className={`py-2.5 px-3 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+                    settleAccountType === "Bank"
+                      ? "bg-surface text-fg-primary border border-border-subtle"
+                      : "text-fg-muted"
+                  }`}
+                >
+                  <Building2 className="w-4 h-4" />
+                  <span>Bank / Online</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettleAccountType("Cash")}
+                  className={`py-2.5 px-3 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+                    settleAccountType === "Cash"
+                      ? "bg-surface text-positive border border-border-subtle"
+                      : "text-fg-muted"
+                  }`}
+                >
+                  <Wallet className="w-4 h-4" />
+                  <span>Cash</span>
+                </button>
               </div>
+
+              {settleAccountType === "Bank" && bankAccounts.length > 0 && (
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-fg-muted">Deposit into account</span>
+                  <select
+                    value={settleBankId}
+                    onChange={(e) => setSettleBankId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary min-h-[44px]"
+                  >
+                    <option value="">General Online</option>
+                    {bankAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name} (₹{acc.balance.toFixed(2)})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
 
-            <div className="pt-3 flex items-center justify-end gap-3">
+            <div className="pt-2 flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={() => setSettleModalDebt(null)}
-                className="px-4 py-2.5 text-sm font-medium rounded-xl text-[#706E6B] dark:text-[#A1A1AA] hover:bg-[#FAF9F6] dark:hover:bg-[#121212] transition-colors min-h-[44px]"
+                className="px-4 py-2.5 text-sm font-medium rounded-xl text-fg-muted hover:bg-surface-sunken transition-colors min-h-[44px]"
               >
                 Cancel
               </button>
@@ -566,7 +649,7 @@ export default function DebtsPage() {
                 type="button"
                 onClick={handleConfirmSettleUp}
                 disabled={settlingId === settleModalDebt.id}
-                className="px-5 py-2.5 text-sm font-semibold rounded-xl bg-[#2E6F40] hover:bg-[#235832] dark:bg-[#4ADE80] dark:hover:bg-[#22C55E] text-white dark:text-[#121212] transition-all flex items-center gap-2 disabled:opacity-50 min-h-[44px] focus-visible:ring-2 focus-visible:ring-[#2E6F40] dark:focus-visible:ring-[#4ADE80] focus-visible:outline-hidden"
+                className="px-5 py-2.5 text-sm font-semibold rounded-xl bg-positive hover:bg-positive-hover text-positive-fg transition-colors flex items-center gap-2 disabled:opacity-50 min-h-[44px]"
               >
                 {settlingId === settleModalDebt.id ? (
                   <>
@@ -574,7 +657,7 @@ export default function DebtsPage() {
                     <span>Settling...</span>
                   </>
                 ) : (
-                  <span>Confirm Settlement</span>
+                  <span>Confirm settlement</span>
                 )}
               </button>
             </div>
@@ -582,13 +665,13 @@ export default function DebtsPage() {
         </div>
       )}
 
-      {/* Add Debt Modal */}
+      {/* Log Debt Modal (Search saved friends by name!) */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white dark:bg-[#1E1E1E] border border-[#EAE8E3] dark:border-[#2D2D2D] rounded-2xl p-6 space-y-5 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between border-b border-[#EAE8E3] dark:border-[#2D2D2D] pb-3">
-              <h3 className="text-xl font-semibold tracking-tight text-[#1A1A1A] dark:text-[#F4F4F5]">
-                Log Peer Debt
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-surface border border-border-subtle rounded-2xl p-6 space-y-5 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+              <h3 className="text-lg font-semibold tracking-tight text-fg-primary">
+                Log peer debt
               </h3>
               <button
                 onClick={() => {
@@ -596,129 +679,110 @@ export default function DebtsPage() {
                   resetModalForm();
                 }}
                 aria-label="Close dialog"
-                className="p-2 rounded-lg text-[#706E6B] dark:text-[#A1A1AA] hover:bg-[#FAF9F6] dark:hover:bg-[#121212] transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center focus-visible:ring-2 focus-visible:ring-[#18181B] dark:focus-visible:ring-[#F4F4F5] focus-visible:outline-hidden"
+                className="p-2 rounded-lg text-fg-muted hover:bg-surface-sunken transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {errorMsg && (
-              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-[#9E2A2B] dark:text-[#F87171] text-xs font-medium">
+              <div className="p-3 rounded-xl bg-negative-soft text-negative text-xs font-medium">
                 {errorMsg}
               </div>
             )}
 
-            <form onSubmit={handleAddDebt} className="space-y-5">
-              {/* Debt Direction Choice */}
+            <form onSubmit={handleAddDebt} className="space-y-4">
+              {/* Direction */}
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1.5">
-                  Debt Direction
-                </label>
-                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#FAF9F6] dark:bg-[#121212] border border-[#EAE8E3]/80 dark:border-[#2D2D2D]/80">
+                <span className="block text-xs font-medium text-fg-muted mb-1.5">Direction</span>
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-surface-sunken border border-border-subtle">
                   <button
                     type="button"
                     onClick={() => setDebtType("lender")}
-                    className={`py-2 px-3 text-xs font-semibold rounded-lg transition-all text-center ${
+                    className={`py-2 px-3 text-xs font-semibold rounded-lg transition-colors ${
                       debtType === "lender"
-                        ? "bg-white dark:bg-[#1E1E1E] text-[#2E6F40] dark:text-[#4ADE80] shadow-xs"
-                        : "text-[#706E6B] dark:text-[#A1A1AA]"
+                        ? "bg-surface text-positive border border-border-subtle"
+                        : "text-fg-muted"
                     }`}
                   >
-                    Someone owes me
+                    They owe me
                   </button>
                   <button
                     type="button"
                     onClick={() => setDebtType("borrower")}
-                    className={`py-2 px-3 text-xs font-semibold rounded-lg transition-all text-center ${
+                    className={`py-2 px-3 text-xs font-semibold rounded-lg transition-colors ${
                       debtType === "borrower"
-                        ? "bg-white dark:bg-[#1E1E1E] text-[#9E2A2B] dark:text-[#F87171] shadow-xs"
-                        : "text-[#706E6B] dark:text-[#A1A1AA]"
+                        ? "bg-surface text-negative border border-border-subtle"
+                        : "text-fg-muted"
                     }`}
                   >
-                    I owe someone
+                    I owe them
                   </button>
                 </div>
               </div>
 
-              {/* Peer Search Input */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1">
-                  Find Peer by Email
-                </label>
+              {/* Saved Friend Picker (Search by Name!) */}
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-fg-muted">Friend</span>
                 {selectedPeer ? (
-                  <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#FAF9F6] dark:bg-[#121212] border border-[#EAE8E3] dark:border-[#2D2D2D]">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <UserIcon className="w-4 h-4 text-[#18181B] dark:text-[#F4F4F5] shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#1A1A1A] dark:text-[#F4F4F5] truncate">
-                          {selectedPeer.name}
-                        </p>
-                        <p className="text-[11px] text-[#706E6B] dark:text-[#A1A1AA] truncate">
-                          {selectedPeer.email}
-                        </p>
-                      </div>
+                  <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-butter-soft border border-border-subtle">
+                    <div>
+                      <p className="text-sm font-semibold text-fg-primary">{selectedPeer.name}</p>
+                      <p className="text-xs font-mono text-fg-muted">{selectedPeer.friend_code}</p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setSelectedPeer(null)}
-                      className="text-xs font-semibold text-[#9E2A2B] dark:text-[#F87171] hover:underline shrink-0"
+                      className="text-xs font-semibold text-negative hover:underline"
                     >
                       Change
                     </button>
                   </div>
+                ) : friends.length === 0 ? (
+                  <p className="text-xs text-fg-muted p-3 rounded-xl bg-surface-sunken border border-dashed border-border-subtle">
+                    You haven&apos;t added any friends yet. Close this dialog and add a friend using their Friend ID first.
+                  </p>
                 ) : (
-                  <div className="relative">
-                    <Search className="w-5 h-5 absolute left-0 top-3 text-[#706E6B] dark:text-[#A1A1AA]" />
-                    <input
-                      type="email"
-                      placeholder="Type peer's email address..."
-                      value={userQuery}
-                      onChange={(e) => handleSearchUsers(e.target.value)}
-                      className="w-full pl-7 pr-2 py-3 text-sm font-normal bg-transparent border-b border-[#EAE8E3] dark:border-[#2D2D2D] focus:border-[#18181B] dark:focus:border-[#F4F4F5] focus:outline-hidden text-[#1A1A1A] dark:text-[#F4F4F5] min-h-[44px]"
-                    />
-
-                    {searching && (
-                      <Loader2 className="w-4 h-4 absolute right-2 top-3.5 animate-spin text-[#706E6B]" />
-                    )}
-
-                    {searchResults.length > 0 && (
-                      <div className="absolute top-full left-0 right-0 z-10 mt-1 bg-white dark:bg-[#1E1E1E] border border-[#EAE8E3] dark:border-[#2D2D2D] rounded-xl shadow-lg divide-y divide-[#EAE8E3] dark:divide-[#2D2D2D] overflow-hidden">
-                        {searchResults.map((u) => (
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-muted" />
+                      <input
+                        type="text"
+                        placeholder="Search saved friends by name..."
+                        value={friendSearch}
+                        onChange={(e) => setFriendSearch(e.target.value)}
+                        className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
+                      />
+                    </div>
+                    <div className="max-h-36 overflow-y-auto rounded-xl border border-border-subtle divide-y divide-border-subtle bg-surface">
+                      {filteredFriends.length === 0 ? (
+                        <p className="p-3 text-xs text-fg-muted text-center">No matching friends</p>
+                      ) : (
+                        filteredFriends.map((f) => (
                           <button
-                            key={u.id}
+                            key={f.id}
                             type="button"
                             onClick={() => {
-                              setSelectedPeer(u);
-                              setSearchResults([]);
+                              setSelectedPeer(f);
+                              setFriendSearch("");
                             }}
-                            className="w-full p-3 text-left hover:bg-[#FAF9F6] dark:hover:bg-[#121212] transition-colors flex items-center justify-between text-xs"
+                            className="w-full px-3.5 py-2.5 text-left hover:bg-surface-sunken transition-colors flex items-center justify-between text-sm"
                           >
-                            <div>
-                              <p className="font-bold text-[#1A1A1A] dark:text-[#F4F4F5]">
-                                {u.name}
-                              </p>
-                              <p className="text-[#706E6B] dark:text-[#A1A1AA]">
-                                {u.email}
-                              </p>
-                            </div>
-                            <span className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">
-                              Select
-                            </span>
+                            <span className="font-medium text-fg-primary">{f.name}</span>
+                            <span className="text-xs font-mono text-fg-muted">{f.friend_code}</span>
                           </button>
-                        ))}
-                      </div>
-                    )}
+                        ))
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
 
-              {/* Amount Field */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1">
-                  Amount (₹)
-                </label>
-                <div className="relative flex items-center">
-                  <span className="absolute left-0 top-3 font-bold text-[#706E6B] dark:text-[#A1A1AA] text-base">
+              {/* Amount */}
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-fg-muted">Amount (₹)</span>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-semibold text-fg-muted">
                     ₹
                   </span>
                   <input
@@ -728,43 +792,41 @@ export default function DebtsPage() {
                     placeholder="0.00"
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
-                    className="w-full pl-6 pr-2 py-3 text-xl font-semibold bg-transparent border-b border-[#EAE8E3] dark:border-[#2D2D2D] focus:border-[#18181B] dark:focus:border-[#F4F4F5] focus:outline-hidden text-[#1A1A1A] dark:text-[#F4F4F5] tabular-nums min-h-[44px]"
+                    className="w-full pl-8 pr-3.5 py-2.5 text-lg font-semibold rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary tabular-nums min-h-[46px]"
                   />
                 </div>
-              </div>
+              </label>
 
-              {/* Description Field */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1">
-                  Description / Note
-                </label>
+              {/* Note */}
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-fg-muted">Note (optional)</span>
                 <div className="relative">
-                  <FileText className="w-5 h-5 absolute left-0 top-3 text-[#706E6B] dark:text-[#A1A1AA]" />
+                  <FileText className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-muted" />
                   <input
                     type="text"
-                    placeholder="e.g. Dinner split, Course material..."
+                    placeholder="e.g. Split dinner bill"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    className="w-full pl-7 pr-2 py-3 text-sm font-normal bg-transparent border-b border-[#EAE8E3] dark:border-[#2D2D2D] focus:border-[#18181B] dark:focus:border-[#F4F4F5] focus:outline-hidden text-[#1A1A1A] dark:text-[#F4F4F5] min-h-[44px]"
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
                   />
                 </div>
-              </div>
+              </label>
 
-              <div className="pt-3 flex items-center justify-end gap-3">
+              <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     setIsModalOpen(false);
                     resetModalForm();
                   }}
-                  className="px-4 py-2.5 text-sm font-medium rounded-xl text-[#706E6B] dark:text-[#A1A1AA] hover:bg-[#FAF9F6] dark:hover:bg-[#121212] transition-colors min-h-[44px]"
+                  className="px-4 py-2.5 text-sm font-medium rounded-xl text-fg-muted hover:bg-surface-sunken transition-colors min-h-[44px]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2.5 text-sm font-semibold rounded-xl bg-[#18181B] hover:bg-[#27272A] dark:bg-[#F4F4F5] dark:hover:bg-[#E4E4E7] text-white dark:text-[#121212] transition-all flex items-center gap-2 disabled:opacity-50 min-h-[44px]"
+                  disabled={submitting || !selectedPeer}
+                  className="px-5 py-2.5 text-sm font-semibold rounded-xl bg-brand-accent hover:bg-brand-accent-hover text-brand-accent-fg transition-colors flex items-center gap-2 disabled:opacity-50 min-h-[44px]"
                 >
                   {submitting ? (
                     <>
@@ -772,7 +834,7 @@ export default function DebtsPage() {
                       <span>Saving...</span>
                     </>
                   ) : (
-                    <span>Record Debt</span>
+                    <span>Save record</span>
                   )}
                 </button>
               </div>

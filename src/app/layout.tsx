@@ -1,13 +1,21 @@
 import type { Metadata } from "next";
+import { Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Navigation } from "@/components/Navigation";
 import { Analytics } from "@vercel/analytics/react";
 
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-inter",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
   title: "Student Money Tracker",
-  description: "Personal expenses & peer-to-peer shared debt tracker with Warm Off-White Minimalist design",
+  description: "Personal expenses, multi-account balances, and peer-to-peer shared debts",
 };
 
 export default function RootLayout({
@@ -16,31 +24,34 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
       <body className="bg-canvas text-fg-primary min-h-screen flex flex-col font-sans antialiased">
         <ThemeProvider>
           {/* Mobile Top Header (< 768px) */}
-          <header className="md:hidden sticky top-0 z-40 bg-white/90 dark:bg-[#1E1E1E]/90 backdrop-blur-xs border-b border-[#EAE8E3] dark:border-[#2D2D2D] px-4 py-3">
+          <header className="md:hidden sticky top-0 z-40 bg-surface border-b border-border-subtle px-4 py-3">
             <div className="flex items-center justify-between">
-              <h1 className="font-sans text-lg font-bold text-[#1A1A1A] dark:text-[#F4F4F5] tracking-tight">
-                Student Money Tracker
-              </h1>
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-butter text-[#262013] flex items-center justify-center font-bold text-sm">
+                  M
+                </div>
+                <span className="text-base font-semibold text-fg-primary tracking-tight">
+                  Money Tracker
+                </span>
+              </div>
               <ThemeToggle />
             </div>
           </header>
 
           {/* Main App Layout (with Desktop Left Sidebar Spacing) */}
           <div className="flex-1 md:pl-64 flex flex-col">
-            <main className="flex-1 max-w-5xl mx-auto w-full p-4 md:p-8 pb-24 md:pb-12">
+            <main className="flex-1 max-w-5xl mx-auto w-full px-4 py-6 md:px-10 md:py-10 pb-24 md:pb-12">
               {children}
             </main>
           </div>
 
-          {/* Responsive Navigation Component (Mobile Bottom Bar + Desktop Left Sidebar) */}
           <Navigation />
         </ThemeProvider>
 
-        {/* Vercel Web Analytics */}
         <Analytics />
       </body>
     </html>

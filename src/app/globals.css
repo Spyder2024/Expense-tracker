@@ -1,69 +1,130 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
 @variant dark (&:where(.dark, .dark *));
 
 @theme {
+  --font-sans: var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
+  --color-surface-sunken: var(--surface-sunken);
   --color-border-subtle: var(--border-subtle);
-  --color-border-hover: var(--border-hover);
+  --color-border-strong: var(--border-strong);
   --color-fg-primary: var(--fg-primary);
   --color-fg-muted: var(--fg-muted);
+  --color-butter: var(--butter);
+  --color-butter-soft: var(--butter-soft);
   --color-brand-accent: var(--brand-accent);
   --color-brand-accent-hover: var(--brand-accent-hover);
   --color-brand-accent-fg: var(--brand-accent-fg);
   --color-positive: var(--positive);
+  --color-positive-soft: var(--positive-soft);
   --color-positive-hover: var(--positive-hover);
   --color-positive-fg: var(--positive-fg);
   --color-negative: var(--negative);
+  --color-negative-soft: var(--negative-soft);
   --color-negative-hover: var(--negative-hover);
   --color-negative-fg: var(--negative-fg);
 }
 
+/* Cut Butter — Light Mode */
 :root {
-  --canvas: #FAF9F6;
-  --surface: #FFFFFF;
-  --border-subtle: #EAE8E3;
-  --border-hover: #D5D3CC;
-  --fg-primary: #1A1A1A;
-  --fg-muted: #706E6B;
-  --brand-accent: #18181B;
-  --brand-accent-hover: #27272A;
-  --brand-accent-fg: #FFFFFF;
-  --positive: #2E6F40;
-  --positive-hover: #235832;
-  --positive-fg: #FFFFFF;
-  --negative: #9E2A2B;
-  --negative-hover: #7F2223;
-  --negative-fg: #FFFFFF;
+  --canvas: #FAF2D4;
+  --surface: #FFFDF5;
+  --surface-sunken: #F2E7BF;
+  --border-subtle: #E2D39F;
+  --border-strong: #CBB878;
+  --fg-primary: #262013;
+  --fg-muted: #655A3E;
+  --butter: #E8BA3C;
+  --butter-soft: #F7E9B0;
+  --brand-accent: #2C2415;
+  --brand-accent-hover: #3D331F;
+  --brand-accent-fg: #FFFDF5;
+  --positive: #286642;
+  --positive-soft: #E1EFE6;
+  --positive-hover: #1E5033;
+  --positive-fg: #FFFDF5;
+  --negative: #A1352A;
+  --negative-soft: #F6E2DF;
+  --negative-hover: #832A21;
+  --negative-fg: #FFFDF5;
+  color-scheme: light;
 }
 
+/* Browned Butter — Dark Mode */
 .dark {
-  --canvas: #121212;
-  --surface: #1E1E1E;
-  --border-subtle: #2D2D2D;
-  --border-hover: #3E3E3E;
-  --fg-primary: #F4F4F5;
-  --fg-muted: #A1A1AA;
-  --brand-accent: #F4F4F5;
-  --brand-accent-hover: #E4E4E7;
-  --brand-accent-fg: #121212;
-  --positive: #4ADE80;
-  --positive-hover: #22C55E;
-  --positive-fg: #121212;
-  --negative: #F87171;
-  --negative-hover: #EF4444;
-  --negative-fg: #121212;
+  --canvas: #17130C;
+  --surface: #221C12;
+  --surface-sunken: #2D2518;
+  --border-subtle: #3D3322;
+  --border-strong: #55472F;
+  --fg-primary: #FBF1CE;
+  --fg-muted: #B8A87E;
+  --butter: #F2CE63;
+  --butter-soft: #352B18;
+  --brand-accent: #F2CE63;
+  --brand-accent-hover: #F7DA84;
+  --brand-accent-fg: #1C160B;
+  --positive: #6EE7A0;
+  --positive-soft: #1B2E22;
+  --positive-hover: #4ADE80;
+  --positive-fg: #102016;
+  --negative: #F38679;
+  --negative-soft: #331D1A;
+  --negative-hover: #EF6D5E;
+  --negative-fg: #22100E;
+  color-scheme: dark;
 }
 
 @layer base {
-  body {
-    @apply bg-canvas text-fg-primary min-h-screen antialiased font-sans;
-    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  html {
+    background-color: var(--canvas);
+    color: var(--fg-primary);
+    scrollbar-color: var(--border-strong) var(--canvas);
+    scrollbar-width: thin;
   }
 
-  h1, h2, h3, h4, h5, h6 {
-    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  body {
+    background-color: var(--canvas);
+    color: var(--fg-primary);
+    font-family: var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    caret-color: var(--brand-accent);
   }
+
+  ::selection {
+    background-color: var(--butter);
+    color: #20190C;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--butter);
+    outline-offset: 2px;
+  }
+
+  input, select, textarea {
+    accent-color: var(--brand-accent);
+  }
+}
+
+/* Custom warm scrollbar for WebKit */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--canvas);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+  border: 2px solid var(--canvas);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-muted);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
   Plus,
@@ -20,15 +20,16 @@ import {
   FileText,
 } from "lucide-react";
 import { ExpenseDashboardCharts } from "@/components/ExpenseDashboardCharts";
-import { AccountSummaryCard } from "@/components/AccountSummaryCard";
+import { AccountSummaryCard, type BankAccountSummary } from "@/components/AccountSummaryCard";
 
 interface PersonalExpense {
   id: string;
   user_id: string;
   amount: number;
   category: string;
-  account_type?: "Cash" | "Bank";
-  description?: string | null;
+  account_type: "Cash" | "Bank";
+  bank_account_id: string | null;
+  description: string | null;
   date: string;
   created_at: string;
 }
@@ -44,69 +45,94 @@ const CATEGORIES = [
 
 export default function HomePage() {
   const [expenses, setExpenses] = useState<PersonalExpense[]>([]);
+  const [cashBalance, setCashBalance] = useState(0);
+  const [legacyBankBalance, setLegacyBankBalance] = useState(0);
+  const [bankAccounts, setBankAccounts] = useState<BankAccountSummary[]>([]);
+  const [netOwedToMe, setNetOwedToMe] = useState(0);
+  const [netIOwe, setNetIOwe] = useState(0);
   const [loading, setLoading] = useState(true);
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [balanceRefreshTrigger, setBalanceRefreshTrigger] = useState(0);
 
-  // Net debts for Net Worth calculation
-  const [netOwedToMe, setNetOwedToMe] = useState(0);
-  const [netIOwe, setNetIOwe] = useState(0);
-
-  // Form states
+  // Form state
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState("Food & Dining");
   const [accountType, setAccountType] = useState<"Cash" | "Bank">("Bank");
+  const [selectedBankId, setSelectedBankId] = useState<string>("");
   const [description, setDescription] = useState("");
   const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   useEffect(() => {
-    fetchExpensesAndDebts();
+    loadDashboard();
   }, []);
 
-  async function fetchExpensesAndDebts() {
+  async function loadDashboard() {
     setLoading(true);
     const { data: userResponse } = await supabase.auth.getUser();
-    if (!userResponse.user) {
+    const user = userResponse.user;
+    if (!user) {
       setLoading(false);
       return;
     }
 
-    const userId = userResponse.user.id;
+    const userId = user.id;
 
-    // Fetch personal expenses
-    const { data: expData, error: expErr } = await supabase
-      .from("personal_expenses")
-      .select("*")
-      .order("date", { ascending: false })
-      .order("created_at", { ascending: false });
+    // Fetch everything in parallel — single round trip instead of sequential waterfall
+    const [expRes, debtRes, accRes, banksRes] = await Promise.all([
+      supabase
+        .from("personal_expenses")
+        .select("id, user_id, amount, category, account_type, bank_account_id, description, date, created_at")
+        .order("date", { ascending: false })
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("debts")
+        .select("lender_id, borrower_id, amount")
+        .or(`lender_id.eq.${userId},borrower_id.eq.${userId}`)
+        .eq("status", "Pending"),
+      supabase
+        .from("user_accounts")
+        .select("cash_balance, bank_balance")
+        .eq("user_id", userId)
+        .maybeSingle(),
+      supabase
+        .from("bank_accounts")
+        .select("id, name, balance")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: true }),
+    ]);
 
-    if (!expErr && expData) {
-      setExpenses(expData as PersonalExpense[]);
+    if (!expRes.error && expRes.data) {
+      setExpenses(expRes.data as PersonalExpense[]);
     }
 
-    // Fetch pending debts to compute net balances
-    const { data: debtData } = await supabase
-      .from("debts")
-      .select("*")
-      .or(`lender_id.eq.${userId},borrower_id.eq.${userId}`)
-      .eq("status", "Pending");
-
-    if (debtData) {
-      const owed = debtData
-        .filter((d) => d.lender_id === userId)
-        .reduce((sum, d) => sum + Number(d.amount), 0);
-
-      const owe = debtData
-        .filter((d) => d.borrower_id === userId)
-        .reduce((sum, d) => sum + Number(d.amount), 0);
-
+    if (!debtRes.error && debtRes.data) {
+      let owed = 0;
+      let owe = 0;
+      for (const d of debtRes.data) {
+        if (d.lender_id === userId) owed += Number(d.amount);
+        if (d.borrower_id === userId) owe += Number(d.amount);
+      }
       setNetOwedToMe(owed);
       setNetIOwe(owe);
+    }
+
+    // Strictly default to 0 — never fabricate fake balances
+    setCashBalance(Number(accRes.data?.cash_balance ?? 0));
+    setLegacyBankBalance(Number(accRes.data?.bank_balance ?? 0));
+
+    const banks = (banksRes.data ?? []).map((b) => ({
+      id: b.id,
+      name: b.name,
+      balance: Number(b.balance ?? 0),
+    }));
+    setBankAccounts(banks);
+    if (banks.length > 0 && !selectedBankId) {
+      setSelectedBankId(banks[0].id);
     }
 
     setLoading(false);
@@ -117,220 +143,211 @@ export default function HomePage() {
     setErrorMsg(null);
 
     const parsedAmount = parseFloat(amount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
-      setErrorMsg("Please enter a valid amount greater than ₹0.");
+    if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
+      setErrorMsg("Enter an amount greater than ₹0.");
       return;
     }
+
+    const bankIdToUse =
+      accountType === "Bank" && selectedBankId ? selectedBankId : null;
 
     setSubmitting(true);
-    const { data: userResponse } = await supabase.auth.getUser();
-    const user = userResponse.user;
+    const { data: inserted, error } = await supabase.rpc("record_expense", {
+      p_amount: parsedAmount,
+      p_category: category,
+      p_account_type: accountType,
+      p_bank_account_id: bankIdToUse,
+      p_description: description.trim() || null,
+      p_date: date,
+    });
 
-    if (!user) {
-      setErrorMsg("User not authenticated.");
+    if (error) {
+      setErrorMsg(error.message);
       setSubmitting(false);
       return;
     }
 
-    // STEP 1: Insert into personal_expenses
-    const { data: insertedExpense, error: expError } = await supabase
-      .from("personal_expenses")
-      .insert({
-        user_id: user.id,
-        amount: parsedAmount,
-        category,
-        account_type: accountType,
-        description: description.trim() || null,
-        date,
-      })
-      .select()
-      .single();
-
-    if (expError) {
-      setErrorMsg(`Failed to record expense: ${expError.message}`);
-      setSubmitting(false);
-      return;
+    // Instant local state update (no extra re-fetch needed!)
+    if (inserted) {
+      setExpenses((prev) => [inserted as PersonalExpense, ...prev]);
+    }
+    if (accountType === "Cash") {
+      setCashBalance((prev) => prev - parsedAmount);
+    } else if (bankIdToUse) {
+      setBankAccounts((prev) =>
+        prev.map((b) =>
+          b.id === bankIdToUse ? { ...b, balance: b.balance - parsedAmount } : b
+        )
+      );
+    } else {
+      setLegacyBankBalance((prev) => prev - parsedAmount);
     }
 
-    // STEP 2: Deduct expense amount from user_accounts balance
-    try {
-      const { data: accData } = await supabase
-        .from("user_accounts")
-        .select("*")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      const currentCash = accData ? Number(accData.cash_balance) : 1500;
-      const currentBank = accData ? Number(accData.bank_balance) : 12000;
-
-      const newCash = accountType === "Cash" ? Math.max(0, currentCash - parsedAmount) : currentCash;
-      const newBank = accountType === "Bank" ? Math.max(0, currentBank - parsedAmount) : currentBank;
-
-      await supabase.from("user_accounts").upsert({
-        user_id: user.id,
-        cash_balance: newCash,
-        bank_balance: newBank,
-        updated_at: new Date().toISOString(),
-      });
-    } catch (accErr) {
-      console.error("Failed to update account balance:", accErr);
-    }
-
-    // STEP 3: Update local UI states immediately
-    setExpenses((prev) => [insertedExpense as PersonalExpense, ...prev]);
-    setBalanceRefreshTrigger((prev) => prev + 1);
-
-    // Reset Form
     setAmount("");
     setCategory("Food & Dining");
-    setAccountType("Bank");
     setDescription("");
     setDate(new Date().toISOString().split("T")[0]);
     setIsModalOpen(false);
     setSubmitting(false);
   }
 
-  async function handleDeleteExpense(id: string) {
-    setDeletingId(id);
-    const { error } = await supabase
-      .from("personal_expenses")
-      .delete()
-      .eq("id", id);
+  async function handleDeleteExpense(expense: PersonalExpense) {
+    setDeletingId(expense.id);
+    const { error } = await supabase.rpc("delete_expense_with_refund", {
+      p_expense_id: expense.id,
+    });
 
     if (!error) {
-      setExpenses((prev) => prev.filter((item) => item.id !== id));
-      setBalanceRefreshTrigger((prev) => prev + 1);
+      const amt = Number(expense.amount);
+      setExpenses((prev) => prev.filter((item) => item.id !== expense.id));
+
+      // Mirror the atomic refund locally immediately
+      if (expense.account_type === "Cash") {
+        setCashBalance((prev) => prev + amt);
+      } else if (expense.bank_account_id) {
+        setBankAccounts((prev) =>
+          prev.map((b) =>
+            b.id === expense.bank_account_id ? { ...b, balance: b.balance + amt } : b
+          )
+        );
+      } else {
+        setLegacyBankBalance((prev) => prev + amt);
+      }
     }
     setDeletingId(null);
   }
 
-  // Compute Total Spent This Month
-  const currentMonthYear = new Date().toISOString().slice(0, 7);
-  const totalSpentThisMonth = expenses
-    .filter((exp) => exp.date && exp.date.startsWith(currentMonthYear))
-    .reduce((sum, exp) => sum + Number(exp.amount), 0);
+  const bankNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of bankAccounts) map.set(b.id, b.name);
+    return map;
+  }, [bankAccounts]);
 
-  const totalSpentOverall = expenses.reduce(
-    (sum, exp) => sum + Number(exp.amount),
-    0
-  );
+  const { totalSpentThisMonth, totalSpentOverall } = useMemo(() => {
+    const monthPrefix = new Date().toISOString().slice(0, 7);
+    let monthTotal = 0;
+    let allTotal = 0;
+    for (const exp of expenses) {
+      const amt = Number(exp.amount);
+      allTotal += amt;
+      if (exp.date?.startsWith(monthPrefix)) monthTotal += amt;
+    }
+    return { totalSpentThisMonth: monthTotal, totalSpentOverall: allTotal };
+  }, [expenses]);
 
   return (
-    <div className="space-y-6 font-sans">
-      {/* Feature Widget: Account Balances */}
+    <div className="space-y-6">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-fg-primary">
+            Overview
+          </h1>
+          <p className="text-sm text-fg-muted mt-1 tabular-nums">
+            Spent this month:{" "}
+            <strong className="font-semibold text-fg-primary">
+              ₹{totalSpentThisMonth.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </strong>{" "}
+            · All time: ₹{totalSpentOverall.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </p>
+        </div>
+
+        <button
+          onClick={() => setIsModalOpen(true)}
+          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-brand-accent hover:bg-brand-accent-hover text-brand-accent-fg text-sm font-semibold transition-colors min-h-[44px] shrink-0"
+        >
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>Add expense</span>
+        </button>
+      </header>
+
       <AccountSummaryCard
+        cashBalance={cashBalance}
+        legacyBankBalance={legacyBankBalance}
+        bankAccounts={bankAccounts}
         netOwedToMe={netOwedToMe}
         netIOwe={netIOwe}
-        refreshTrigger={balanceRefreshTrigger}
+        loading={loading}
       />
 
-      {/* Hero Section: Total Spent This Month */}
-      <div className="p-6 md:p-8 rounded-2xl border border-[#EAE8E3] dark:border-[#2D2D2D] bg-white dark:bg-[#1E1E1E]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <span className="text-xs font-semibold uppercase tracking-widest text-[#706E6B] dark:text-[#A1A1AA]">
-              Total Spent This Month
-            </span>
-            <p className="text-3xl md:text-4xl font-semibold tracking-tight tabular-nums mt-1 text-[#1A1A1A] dark:text-[#F4F4F5]">
-              ₹{totalSpentThisMonth.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </p>
-          </div>
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#18181B] hover:bg-[#27272A] dark:bg-[#F4F4F5] dark:hover:bg-[#E4E4E7] text-white dark:text-[#121212] text-sm font-semibold transition-all shadow-xs min-h-[44px]"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>Add Expense</span>
-          </button>
-        </div>
-
-        <div className="mt-6 pt-4 border-t border-[#EAE8E3]/80 dark:border-[#2D2D2D]/80 flex items-center justify-between text-sm font-medium text-[#706E6B] dark:text-[#A1A1AA]">
-          <span>All-time total spending:</span>
-          <span className="font-semibold tabular-nums text-[#1A1A1A] dark:text-[#F4F4F5]">
-            ₹{totalSpentOverall.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </span>
-        </div>
-      </div>
-
-      {/* Data Visualization Section */}
       <ExpenseDashboardCharts expenses={expenses} />
 
-      {/* Expense List Section */}
-      <div className="p-6 rounded-2xl border border-[#EAE8E3] dark:border-[#2D2D2D] bg-white dark:bg-[#1E1E1E] space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xl font-semibold tracking-tight text-[#1A1A1A] dark:text-[#F4F4F5]">
-            Recent Ledger Transactions
-          </h3>
-          <span className="text-xs text-[#706E6B] dark:text-[#A1A1AA] tabular-nums font-medium">
+      {/* Recent Ledger Transactions */}
+      <section className="p-6 rounded-2xl border border-border-subtle bg-surface space-y-4">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-base font-semibold tracking-tight text-fg-primary">
+            Recent transactions
+          </h2>
+          <span className="text-xs text-fg-muted tabular-nums font-medium">
             {expenses.length} {expenses.length === 1 ? "entry" : "entries"}
           </span>
         </div>
 
         {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="w-6 h-6 animate-spin text-[#18181B] dark:text-[#F4F4F5]" />
+          <div className="space-y-3 py-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-14 rounded-xl bg-surface-sunken animate-pulse" />
+            ))}
           </div>
         ) : expenses.length === 0 ? (
-          <div className="text-center py-10 px-4 rounded-xl border border-dashed border-[#EAE8E3] dark:border-[#2D2D2D]">
-            <ShoppingBag className="w-8 h-8 mx-auto text-[#706E6B] dark:text-[#A1A1AA] mb-2 opacity-60" />
-            <p className="text-base font-semibold text-[#1A1A1A] dark:text-[#F4F4F5]">
-              No expenses recorded yet
-            </p>
-            <p className="text-sm font-medium text-[#706E6B] dark:text-[#A1A1AA] mt-1">
-              Tap "+ Add Expense" to begin tracking your ledger.
+          <div className="text-center py-10 px-4 rounded-xl bg-surface-sunken/50 border border-dashed border-border-subtle">
+            <ShoppingBag className="w-7 h-7 mx-auto text-fg-muted mb-2 opacity-70" />
+            <p className="text-sm font-semibold text-fg-primary">No expenses yet</p>
+            <p className="text-xs text-fg-muted mt-1">
+              Add your first expense to track spending and auto-update your balances.
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-[#EAE8E3]/60 dark:divide-[#2D2D2D]/60">
+          <div className="divide-y divide-border-subtle">
             {expenses.map((expense) => {
-              const catObj =
-                CATEGORIES.find((c) => c.name === expense.category) || CATEGORIES[5];
+              const catObj = CATEGORIES.find((c) => c.name === expense.category) || CATEGORIES[5];
               const Icon = catObj.icon;
+              const accountLabel =
+                expense.account_type === "Cash"
+                  ? "Cash"
+                  : expense.bank_account_id
+                  ? bankNameMap.get(expense.bank_account_id) || "Bank"
+                  : "Online";
 
               return (
                 <div
                   key={expense.id}
-                  className="py-3.5 flex items-center justify-between gap-3 group"
+                  className="py-3.5 flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-[#FAF9F6] dark:bg-[#121212] border border-[#EAE8E3] dark:border-[#2D2D2D] flex items-center justify-center text-[#1A1A1A] dark:text-[#F4F4F5] shrink-0">
-                      <Icon className="w-5 h-5" />
+                    <div className="w-10 h-10 rounded-xl bg-surface-sunken border border-border-subtle flex items-center justify-center text-fg-primary shrink-0">
+                      <Icon className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="text-sm font-semibold text-[#1A1A1A] dark:text-[#F4F4F5] truncate">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-semibold text-fg-primary truncate">
                           {expense.category}
                         </p>
-                        {expense.account_type && (
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#FAF9F6] dark:bg-[#121212] border border-[#EAE8E3] dark:border-[#2D2D2D] text-[#706E6B] dark:text-[#A1A1AA]">
-                            {expense.account_type}
-                          </span>
-                        )}
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-butter-soft text-fg-primary">
+                          {accountLabel}
+                        </span>
                       </div>
-                      
-                      {/* Description display */}
                       {expense.description && (
-                        <p className="text-xs font-normal text-[#706E6B] dark:text-[#A1A1AA] truncate mt-0.5">
+                        <p className="text-xs text-fg-muted truncate mt-0.5">
                           {expense.description}
                         </p>
                       )}
-
-                      <p className="text-xs font-medium text-[#706E6B] dark:text-[#A1A1AA] flex items-center gap-1 mt-0.5">
+                      <p className="text-xs text-fg-muted flex items-center gap-1 mt-0.5 tabular-nums">
                         <Calendar className="w-3 h-3" />
-                        <span className="tabular-nums">{expense.date}</span>
+                        <span>{expense.date}</span>
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-base font-semibold text-[#9E2A2B] dark:text-[#F87171] tabular-nums">
-                      -₹{Number(expense.amount).toFixed(2)}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-sm md:text-base font-semibold text-negative tabular-nums">
+                      -₹{Number(expense.amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                     <button
-                      onClick={() => handleDeleteExpense(expense.id)}
+                      onClick={() => handleDeleteExpense(expense)}
                       disabled={deletingId === expense.id}
-                      aria-label="Delete Expense"
-                      className="p-2 rounded-lg text-[#706E6B] hover:text-[#9E2A2B] dark:text-[#A1A1AA] dark:hover:text-[#F87171] hover:bg-[#FAF9F6] dark:hover:bg-[#121212] transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
+                      aria-label="Delete expense and refund balance"
+                      title="Delete & refund balance"
+                      className="p-2 rounded-lg text-fg-muted hover:text-negative hover:bg-negative-soft transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
                     >
                       {deletingId === expense.id ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -344,72 +361,89 @@ export default function HomePage() {
             })}
           </div>
         )}
-      </div>
+      </section>
 
       {/* Add Expense Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white dark:bg-[#1E1E1E] border border-[#EAE8E3] dark:border-[#2D2D2D] rounded-2xl p-6 space-y-5 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between border-b border-[#EAE8E3] dark:border-[#2D2D2D] pb-3">
-              <h3 className="text-xl font-semibold tracking-tight text-[#1A1A1A] dark:text-[#F4F4F5]">
-                Record Expense
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-surface border border-border-subtle rounded-2xl p-6 space-y-5 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+              <h3 className="text-lg font-semibold tracking-tight text-fg-primary">
+                Add expense
               </h3>
               <button
                 onClick={() => setIsModalOpen(false)}
                 aria-label="Close dialog"
-                className="p-2 rounded-lg text-[#706E6B] dark:text-[#A1A1AA] hover:bg-[#FAF9F6] dark:hover:bg-[#121212] transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center focus-visible:ring-2 focus-visible:ring-[#18181B] dark:focus-visible:ring-[#F4F4F5] focus-visible:outline-hidden"
+                className="p-2 rounded-lg text-fg-muted hover:bg-surface-sunken transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {errorMsg && (
-              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-[#9E2A2B] dark:text-[#F87171] text-xs font-medium">
+              <div className="p-3 rounded-xl bg-negative-soft text-negative text-xs font-medium">
                 {errorMsg}
               </div>
             )}
 
-            <form onSubmit={handleAddExpense} className="space-y-5">
-              {/* Account Selection */}
+            <form onSubmit={handleAddExpense} className="space-y-4">
+              {/* Account Type */}
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1.5">
-                  Paid From Account
-                </label>
-                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#FAF9F6] dark:bg-[#121212] border border-[#EAE8E3] dark:border-[#2D2D2D]">
+                <span className="block text-xs font-medium text-fg-muted mb-1.5">
+                  Paid from
+                </span>
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-surface-sunken border border-border-subtle">
                   <button
                     type="button"
                     onClick={() => setAccountType("Bank")}
-                    className={`py-2 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+                    className={`py-2 px-3 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
                       accountType === "Bank"
-                        ? "bg-white dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-[#F4F4F5] shadow-xs font-bold"
-                        : "text-[#706E6B] dark:text-[#A1A1AA]"
+                        ? "bg-surface text-fg-primary border border-border-subtle"
+                        : "text-fg-muted hover:text-fg-primary"
                     }`}
                   >
                     <Building2 className="w-3.5 h-3.5" />
-                    <span>Bank Account</span>
+                    <span>Bank / Online</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setAccountType("Cash")}
-                    className={`py-2 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+                    className={`py-2 px-3 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
                       accountType === "Cash"
-                        ? "bg-white dark:bg-[#1E1E1E] text-[#2E6F40] dark:text-[#4ADE80] shadow-xs font-bold"
-                        : "text-[#706E6B] dark:text-[#A1A1AA]"
+                        ? "bg-surface text-positive border border-border-subtle"
+                        : "text-fg-muted hover:text-fg-primary"
                     }`}
                   >
                     <Wallet className="w-3.5 h-3.5" />
-                    <span>Liquid Cash</span>
+                    <span>Cash</span>
                   </button>
                 </div>
               </div>
 
-              {/* Amount Field */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1">
-                  Amount (₹)
+              {/* Specific Bank Account Picker */}
+              {accountType === "Bank" && bankAccounts.length > 0 && (
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-fg-muted">Select bank account</span>
+                  <select
+                    value={selectedBankId}
+                    onChange={(e) => setSelectedBankId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary min-h-[44px]"
+                  >
+                    <option value="">General Online (₹{legacyBankBalance.toFixed(2)})</option>
+                    {bankAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name} (₹{acc.balance.toFixed(2)})
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                <div className="relative flex items-center">
-                  <span className="absolute left-0 top-3 font-bold text-[#706E6B] dark:text-[#A1A1AA] text-base">
+              )}
+
+              {/* Amount */}
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-fg-muted">Amount (₹)</span>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-semibold text-fg-muted text-base">
                     ₹
                   </span>
                   <input
@@ -419,82 +453,72 @@ export default function HomePage() {
                     placeholder="0.00"
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
-                    className="w-full pl-6 pr-2 py-3 text-xl font-semibold bg-transparent border-b border-[#EAE8E3] dark:border-[#2D2D2D] focus:border-[#18181B] dark:focus:border-[#F4F4F5] focus:outline-hidden text-[#1A1A1A] dark:text-[#F4F4F5] tabular-nums min-h-[44px]"
+                    className="w-full pl-8 pr-3.5 py-2.5 text-lg font-semibold rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary tabular-nums min-h-[46px]"
                   />
                 </div>
-              </div>
+              </label>
 
-              {/* Category Field */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1">
-                  Category
-                </label>
+              {/* Category */}
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-fg-muted">Category</span>
                 <div className="relative">
-                  <Tag className="w-5 h-5 absolute left-0 top-3 text-[#706E6B] dark:text-[#A1A1AA]" />
+                  <Tag className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-muted" />
                   <select
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
-                    className="w-full pl-7 pr-2 py-3 text-sm font-normal bg-transparent border-b border-[#EAE8E3] dark:border-[#2D2D2D] focus:border-[#18181B] dark:focus:border-[#F4F4F5] focus:outline-hidden text-[#1A1A1A] dark:text-[#F4F4F5] min-h-[44px]"
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary min-h-[44px]"
                   >
                     {CATEGORIES.map((cat) => (
-                      <option
-                        key={cat.name}
-                        value={cat.name}
-                        className="bg-white dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-[#F4F4F5]"
-                      >
+                      <option key={cat.name} value={cat.name}>
                         {cat.name}
                       </option>
                     ))}
                   </select>
                 </div>
-              </div>
+              </label>
 
-              {/* Description Field */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1">
-                  Description / Note (Optional)
-                </label>
+              {/* Description */}
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-fg-muted">Note (optional)</span>
                 <div className="relative">
-                  <FileText className="w-5 h-5 absolute left-0 top-3 text-[#706E6B] dark:text-[#A1A1AA]" />
+                  <FileText className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-muted" />
                   <input
                     type="text"
-                    placeholder="e.g. Starbucks with study group..."
+                    placeholder="e.g. Canteen lunch with friends"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    className="w-full pl-7 pr-2 py-3 text-sm font-normal bg-transparent border-b border-[#EAE8E3] dark:border-[#2D2D2D] focus:border-[#18181B] dark:focus:border-[#F4F4F5] focus:outline-hidden text-[#1A1A1A] dark:text-[#F4F4F5] min-h-[44px]"
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
                   />
                 </div>
-              </div>
+              </label>
 
-              {/* Date Field */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#706E6B] dark:text-[#A1A1AA] mb-1">
-                  Date
-                </label>
+              {/* Date */}
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-fg-muted">Date</span>
                 <div className="relative">
-                  <Calendar className="w-5 h-5 absolute left-0 top-3 text-[#706E6B] dark:text-[#A1A1AA]" />
+                  <Calendar className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-muted" />
                   <input
                     type="date"
                     required
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
-                    className="w-full pl-7 pr-2 py-3 text-sm font-normal bg-transparent border-b border-[#EAE8E3] dark:border-[#2D2D2D] focus:border-[#18181B] dark:focus:border-[#F4F4F5] focus:outline-hidden text-[#1A1A1A] dark:text-[#F4F4F5] tabular-nums min-h-[44px]"
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary tabular-nums min-h-[44px]"
                   />
                 </div>
-              </div>
+              </label>
 
-              <div className="pt-3 flex items-center justify-end gap-3">
+              <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2.5 text-sm font-medium rounded-xl text-[#706E6B] dark:text-[#A1A1AA] hover:bg-[#FAF9F6] dark:hover:bg-[#121212] transition-colors min-h-[44px]"
+                  className="px-4 py-2.5 text-sm font-medium rounded-xl text-fg-muted hover:bg-surface-sunken transition-colors min-h-[44px]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2.5 text-sm font-semibold rounded-xl bg-[#18181B] hover:bg-[#27272A] dark:bg-[#F4F4F5] dark:hover:bg-[#E4E4E7] text-white dark:text-[#121212] transition-all flex items-center gap-2 disabled:opacity-50 min-h-[44px]"
+                  className="px-5 py-2.5 text-sm font-semibold rounded-xl bg-brand-accent hover:bg-brand-accent-hover text-brand-accent-fg transition-colors flex items-center gap-2 disabled:opacity-50 min-h-[44px]"
                 >
                   {submitting ? (
                     <>
@@ -502,7 +526,7 @@ export default function HomePage() {
                       <span>Saving...</span>
                     </>
                   ) : (
-                    <span>Save Expense</span>
+                    <span>Save expense</span>
                   )}
                 </button>
               </div>
