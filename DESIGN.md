@@ -1,29 +1,27 @@
-# Student Money Tracker — Design System (Cut Butter)
+# Student Money Tracker — Design System (Apple Wallet / HIG)
 
-> **Style**: Warm Editorial Minimalist — **Cut Butter** (Light) / **Browned Butter** (Dark)  
-> **Typography**: `Inter` via `next/font/google` (zero FOUT, `tabular-nums` on all money & dates)  
+> **Style**: Clean Apple Wallet / Card HIG — layered neutral surfaces, hairline dividers, frosted chrome only on sticky nav bars  
+> **Typography**: `Inter` via `next/font/google` with Apple SF Pro fallback (`tabular-nums` on all money & dates)  
 > **Framework**: Next.js 16 + Tailwind CSS v4 + Lucide Icons + Recharts  
 
 ## Color Tokens (`src/app/globals.css`)
 
-| Semantic Token | Light (Cut Butter) | Dark (Browned Butter) | Usage |
+| Semantic Token | Light Mode | Dark Mode (OLED) | Usage |
 | :--- | :--- | :--- | :--- |
-| `--color-canvas` | `#FAF2D4` | `#17130C` | Root page background |
-| `--color-surface` | `#FFFDF5` | `#221C12` | Primary cards, modals, sidebar |
-| `--color-surface-sunken` | `#F2E7BF` | `#2D2518` | Inputs, tab tracks, subtle chips |
-| `--color-border-subtle` | `#E2D39F` | `#3D3322` | Crisp 1px borders |
-| `--color-border-strong` | `#CBB878` | `#55472F` | Focus/hover borders |
-| `--color-fg-primary` | `#262013` | `#FBF1CE` | Headings, balances, primary copy |
-| `--color-fg-muted` | `#655A3E` | `#B8A87E` | Metadata, labels, timestamps |
-| `--color-butter` | `#E8BA3C` | `#F2CE63` | Brand mark, focus rings, selection |
-| `--color-butter-soft` | `#F7E9B0` | `#352B18` | Active mobile nav pill, chips, avatar tint |
-| `--color-brand-accent` | `#2C2415` | `#F2CE63` | Primary buttons & active nav item |
-| `--color-positive` | `#286642` | `#6EE7A0` | Receivables, confirmations, cash icon |
-| `--color-negative` | `#A1352A` | `#F38679` | Expenses, payables, destructive actions |
+| `--canvas` | `#F5F5F7` | `#000000` | Grouped page background |
+| `--surface` | `#FFFFFF` | `#1C1C1E` | Cards, modals, list groups |
+| `--surface-sunken` | `#F2F2F7` | `#2C2C2E` | Inputs, segmented tracks, quick chips |
+| `--border-subtle` | `#E5E5EA` | `#38383A` | 1px hairline dividers |
+| `--border-strong` | `#D1D1D6` | `#48484A` | Hover/emphasis borders |
+| `--fg-primary` | `#1D1D1F` | `#F5F5F7` | Headings, balances, primary copy |
+| `--fg-muted` | `#6E6E73` | `#98989D` | Labels, metadata, timestamps |
+| `--brand-accent` | `#0071E3` | `#0A84FF` | Primary actions, active nav, trend line |
+| `--butter-soft` | `#E5F1FC` | `#13263C` | Soft blue active tint & selection |
+| `--positive` | `#1F8A3A` | `#30D158` | Accessible positive/receivable ink |
+| `--negative` | `#D70015` | `#FF453A` | Accessible negative/payable ink |
 
-## Key Design Principles
-- **One surface hierarchy**: Cut butter canvas → whipped ivory surface → churned butter sunken inputs. Single 1px border elevation (no ghost shadows).
-- **Zero fake data**: Every new account starts at `₹0.00` across Cash and Bank accounts.
-- **No eyebrow kickers**: Headings speak directly without decorative uppercase labels above them.
-- **Themed browser surfaces**: Selection, caret, scrollbars, focus rings, and tabular numerals all inherit from the Cut Butter palette.
-- **Fast reactions**: Parallel `Promise.all` fetches, `useMemo` derived metrics/charts, atomic Postgres RPCs, and instant local UI state updates.
+## Radii & Elevation
+- Cards: `rounded-[20px]`–`rounded-[22px]`, 1px hairline border, no heavy drop shadows.
+- Controls & inputs: `rounded-xl` (`12px`), `active:scale-[0.98]` press feedback.
+- Pills & quick-log chips: `rounded-full`.
+- Frosted `backdrop-blur-xl` reserved strictly for sticky header/sidebar/tab bar chrome.

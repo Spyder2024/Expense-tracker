@@ -3,7 +3,7 @@
 @variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
   --color-surface-sunken: var(--surface-sunken);
@@ -26,53 +26,53 @@
   --color-negative-fg: var(--negative-fg);
 }
 
-/* Cut Butter — Light Mode */
+/* Apple Wallet / HIG — Light Mode */
 :root {
-  --canvas: #FAF2D4;
-  --surface: #FFFDF5;
-  --surface-sunken: #F2E7BF;
-  --border-subtle: #E2D39F;
-  --border-strong: #CBB878;
-  --fg-primary: #262013;
-  --fg-muted: #655A3E;
-  --butter: #E8BA3C;
-  --butter-soft: #F7E9B0;
-  --brand-accent: #2C2415;
-  --brand-accent-hover: #3D331F;
-  --brand-accent-fg: #FFFDF5;
-  --positive: #286642;
-  --positive-soft: #E1EFE6;
-  --positive-hover: #1E5033;
-  --positive-fg: #FFFDF5;
-  --negative: #A1352A;
-  --negative-soft: #F6E2DF;
-  --negative-hover: #832A21;
-  --negative-fg: #FFFDF5;
+  --canvas: #F5F5F7;
+  --surface: #FFFFFF;
+  --surface-sunken: #F2F2F7;
+  --border-subtle: #E5E5EA;
+  --border-strong: #D1D1D6;
+  --fg-primary: #1D1D1F;
+  --fg-muted: #6E6E73;
+  --butter: #0071E3;
+  --butter-soft: #E5F1FC;
+  --brand-accent: #0071E3;
+  --brand-accent-hover: #0066CC;
+  --brand-accent-fg: #FFFFFF;
+  --positive: #1F8A3A;
+  --positive-soft: #E8F8ED;
+  --positive-hover: #18702F;
+  --positive-fg: #FFFFFF;
+  --negative: #D70015;
+  --negative-soft: #FFECEB;
+  --negative-hover: #B50012;
+  --negative-fg: #FFFFFF;
   color-scheme: light;
 }
 
-/* Browned Butter — Dark Mode */
+/* Apple Wallet / HIG — Dark Mode (OLED Black) */
 .dark {
-  --canvas: #17130C;
-  --surface: #221C12;
-  --surface-sunken: #2D2518;
-  --border-subtle: #3D3322;
-  --border-strong: #55472F;
-  --fg-primary: #FBF1CE;
-  --fg-muted: #B8A87E;
-  --butter: #F2CE63;
-  --butter-soft: #352B18;
-  --brand-accent: #F2CE63;
-  --brand-accent-hover: #F7DA84;
-  --brand-accent-fg: #1C160B;
-  --positive: #6EE7A0;
-  --positive-soft: #1B2E22;
-  --positive-hover: #4ADE80;
-  --positive-fg: #102016;
-  --negative: #F38679;
-  --negative-soft: #331D1A;
-  --negative-hover: #EF6D5E;
-  --negative-fg: #22100E;
+  --canvas: #000000;
+  --surface: #1C1C1E;
+  --surface-sunken: #2C2C2E;
+  --border-subtle: #38383A;
+  --border-strong: #48484A;
+  --fg-primary: #F5F5F7;
+  --fg-muted: #98989D;
+  --butter: #0A84FF;
+  --butter-soft: #13263C;
+  --brand-accent: #0A84FF;
+  --brand-accent-hover: #409CFF;
+  --brand-accent-fg: #FFFFFF;
+  --positive: #30D158;
+  --positive-soft: #132B1A;
+  --positive-hover: #28B84C;
+  --positive-fg: #081C0D;
+  --negative: #FF453A;
+  --negative-soft: #331615;
+  --negative-hover: #E0352B;
+  --negative-fg: #FFFFFF;
   color-scheme: dark;
 }
 
@@ -80,26 +80,26 @@
   html {
     background-color: var(--canvas);
     color: var(--fg-primary);
-    scrollbar-color: var(--border-strong) var(--canvas);
+    scrollbar-color: var(--border-strong) transparent;
     scrollbar-width: thin;
   }
 
   body {
     background-color: var(--canvas);
     color: var(--fg-primary);
-    font-family: var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
     min-height: 100vh;
     -webkit-font-smoothing: antialiased;
     caret-color: var(--brand-accent);
   }
 
   ::selection {
-    background-color: var(--butter);
-    color: #20190C;
+    background-color: var(--butter-soft);
+    color: var(--fg-primary);
   }
 
   :focus-visible {
-    outline: 2px solid var(--butter);
+    outline: 2px solid var(--brand-accent);
     outline-offset: 2px;
   }
 
@@ -108,21 +108,18 @@
   }
 }
 
-/* Custom warm scrollbar for WebKit */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--canvas);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--border-strong);
   border-radius: 9999px;
-  border: 2px solid var(--canvas);
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--fg-muted);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 .tabular-nums {

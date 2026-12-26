@@ -98,23 +98,21 @@ function LoginFormContent() {
   }
 
   return (
-    <div className="w-full max-w-sm p-7 rounded-2xl border border-border-subtle bg-surface">
+    <div className="w-full max-w-sm p-7 rounded-[24px] border border-border-subtle bg-surface">
       <div className="text-center mb-6">
-        <div className="w-11 h-11 mx-auto mb-3 rounded-xl bg-butter text-[#262013] flex items-center justify-center font-bold text-lg">
-          M
+        <div className="w-12 h-12 mx-auto mb-3 rounded-[14px] bg-brand-accent text-brand-accent-fg flex items-center justify-center font-semibold text-xl">
+          ₹
         </div>
         <h1 className="text-2xl font-semibold tracking-tight text-fg-primary">
           {mode === "login" ? "Welcome back" : "Create account"}
         </h1>
-        <p className="text-xs text-fg-muted mt-1">
-          Student Money Tracker
-        </p>
+        <p className="text-xs text-fg-muted mt-1">Student Money Tracker</p>
       </div>
 
       {!isConfigured && (
-        <div className="mb-4 p-3.5 rounded-xl bg-butter-soft border border-border-strong text-fg-primary text-xs space-y-1">
+        <div className="mb-4 p-3.5 rounded-xl bg-butter-soft text-fg-primary text-xs space-y-1">
           <p className="font-semibold flex items-center gap-1.5">
-            <AlertCircle className="w-4 h-4 shrink-0" />
+            <AlertCircle className="w-4 h-4 shrink-0 text-brand-accent" />
             Supabase not connected
           </p>
           <p className="text-fg-muted leading-relaxed">
@@ -124,7 +122,7 @@ function LoginFormContent() {
         </div>
       )}
 
-      <div className="flex p-1 mb-6 rounded-xl bg-surface-sunken border border-border-subtle">
+      <div className="flex p-1 mb-6 rounded-[12px] bg-surface-sunken">
         <button
           type="button"
           onClick={() => {
@@ -132,9 +130,9 @@ function LoginFormContent() {
             setErrorMsg(null);
             setInfoMsg(null);
           }}
-          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
+          className={`flex-1 py-2 text-xs font-semibold rounded-[9px] transition-all ${
             mode === "login"
-              ? "bg-surface text-fg-primary border border-border-subtle"
+              ? "bg-surface text-fg-primary"
               : "text-fg-muted hover:text-fg-primary"
           }`}
         >
@@ -147,9 +145,9 @@ function LoginFormContent() {
             setErrorMsg(null);
             setInfoMsg(null);
           }}
-          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
+          className={`flex-1 py-2 text-xs font-semibold rounded-[9px] transition-all ${
             mode === "signup"
-              ? "bg-surface text-fg-primary border border-border-subtle"
+              ? "bg-surface text-fg-primary"
               : "text-fg-muted hover:text-fg-primary"
           }`}
         >
@@ -176,14 +174,14 @@ function LoginFormContent() {
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-fg-muted">Full name</span>
             <div className="relative">
-              <UserIcon className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
+              <UserIcon className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-muted" />
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Alex Rivers"
-                className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
+                className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-surface-sunken border border-transparent focus:border-brand-accent focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
               />
             </div>
           </label>
@@ -192,14 +190,14 @@ function LoginFormContent() {
         <label className="block space-y-1.5">
           <span className="text-xs font-medium text-fg-muted">Email address</span>
           <div className="relative">
-            <Mail className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
+            <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-muted" />
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@university.edu"
-              className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
+              className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-surface-sunken border border-transparent focus:border-brand-accent focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
             />
           </div>
         </label>
@@ -207,7 +205,7 @@ function LoginFormContent() {
         <label className="block space-y-1.5">
           <span className="text-xs font-medium text-fg-muted">Password</span>
           <div className="relative">
-            <Lock className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
+            <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-muted" />
             <input
               type="password"
               required
@@ -215,7 +213,7 @@ function LoginFormContent() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="At least 6 characters"
-              className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl bg-surface-sunken border border-border-subtle focus:border-border-strong focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
+              className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-surface-sunken border border-transparent focus:border-brand-accent focus:outline-hidden text-fg-primary placeholder:text-fg-muted/70 min-h-[44px]"
             />
           </div>
         </label>
@@ -223,7 +221,7 @@ function LoginFormContent() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full py-3 px-4 rounded-xl text-sm font-semibold bg-brand-accent hover:bg-brand-accent-hover text-brand-accent-fg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 min-h-[44px] mt-2"
+          className="w-full py-3 px-4 rounded-xl text-sm font-semibold bg-brand-accent hover:bg-brand-accent-hover active:scale-[0.98] text-brand-accent-fg transition-all flex items-center justify-center gap-2 disabled:opacity-50 min-h-[44px] mt-2"
         >
           {loading ? (
             <>

@@ -26,22 +26,24 @@ interface ExpenseDashboardChartsProps {
   expenses: ChartExpense[];
 }
 
-const BUTTER_PALETTE_LIGHT = [
-  "#2C2415", // Espresso
-  "#D49B1A", // Golden Butter
-  "#286642", // Herb Sage
-  "#A1352A", // Terracotta
-  "#6E603B", // Warm Olive
-  "#B89F5D", // Toasted Oat
+const APPLE_PALETTE_LIGHT = [
+  "#007AFF", // Blue
+  "#34C759", // Green
+  "#FF9500", // Orange
+  "#AF52DE", // Purple
+  "#FF3B30", // Red
+  "#5AC8FA", // Cyan
+  "#8E8E93", // Gray
 ];
 
-const BUTTER_PALETTE_DARK = [
-  "#F2CE63", // Cut Butter
-  "#6EE7A0", // Fresh Sage
-  "#F38679", // Soft Terracotta
-  "#D8C596", // Oat Cream
-  "#9E8C62", // Warm Brass
-  "#FBF1CE", // Whipped Ivory
+const APPLE_PALETTE_DARK = [
+  "#0A84FF", // Blue
+  "#30D158", // Green
+  "#FF9F0A", // Orange
+  "#BF5AF2", // Purple
+  "#FF453A", // Red
+  "#64D2FF", // Cyan
+  "#98989D", // Gray
 ];
 
 export function ExpenseDashboardCharts({ expenses }: ExpenseDashboardChartsProps) {
@@ -60,6 +62,7 @@ export function ExpenseDashboardCharts({ expenses }: ExpenseDashboardChartsProps
 
     for (const exp of sorted) {
       const amt = Number(exp.amount) || 0;
+      if (amt <= 0) continue;
       categoryTotals[exp.category] = (categoryTotals[exp.category] || 0) + amt;
 
       const label = new Date(exp.date + "T00:00:00").toLocaleDateString("en-IN", {
@@ -79,27 +82,27 @@ export function ExpenseDashboardCharts({ expenses }: ExpenseDashboardChartsProps
 
   if (!mounted) {
     return (
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="h-60 rounded-2xl border border-border-subtle bg-surface animate-pulse" />
-        <div className="h-60 rounded-2xl border border-border-subtle bg-surface animate-pulse" />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="h-60 rounded-[20px] border border-border-subtle bg-surface animate-pulse" />
+        <div className="h-60 rounded-[20px] border border-border-subtle bg-surface animate-pulse" />
       </div>
     );
   }
 
   const isDark = resolvedTheme === "dark";
-  const palette = isDark ? BUTTER_PALETTE_DARK : BUTTER_PALETTE_LIGHT;
-  const strokeColor = isDark ? "#F2CE63" : "#2C2415";
-  const tickColor = isDark ? "#B8A87E" : "#655A3E";
-  const gridColor = isDark ? "#3D3322" : "#E2D39F";
-  const hasData = expenses.length > 0;
+  const palette = isDark ? APPLE_PALETTE_DARK : APPLE_PALETTE_LIGHT;
+  const strokeColor = isDark ? "#0A84FF" : "#0071E3";
+  const tickColor = isDark ? "#98989D" : "#6E6E73";
+  const gridColor = isDark ? "#38383A" : "#E5E5EA";
+  const hasData = pieData.length > 0;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* Category Allocation */}
-      <section className="p-6 rounded-2xl border border-border-subtle bg-surface flex flex-col">
+      <section className="p-6 rounded-[20px] border border-border-subtle bg-surface flex flex-col">
         <div className="flex items-baseline justify-between mb-4">
-          <h2 className="text-base font-semibold tracking-tight text-fg-primary">
-            Category allocation
+          <h2 className="text-[15px] font-semibold tracking-tight text-fg-primary">
+            Spending by category
           </h2>
           <span className="text-xs font-medium text-fg-muted">
             {pieData.length} {pieData.length === 1 ? "category" : "categories"}
@@ -107,7 +110,7 @@ export function ExpenseDashboardCharts({ expenses }: ExpenseDashboardChartsProps
         </div>
 
         {!hasData ? (
-          <div className="h-44 flex items-center justify-center rounded-xl bg-surface-sunken/60 text-sm text-fg-muted">
+          <div className="h-44 flex items-center justify-center rounded-2xl bg-surface-sunken/70 text-[13px] text-fg-muted">
             Add an expense to see your breakdown
           </div>
         ) : (
@@ -119,8 +122,8 @@ export function ExpenseDashboardCharts({ expenses }: ExpenseDashboardChartsProps
                     data={pieData}
                     cx="50%"
                     cy="50%"
-                    innerRadius={52}
-                    outerRadius={78}
+                    innerRadius={54}
+                    outerRadius={80}
                     paddingAngle={2}
                     dataKey="value"
                     stroke="none"
@@ -148,7 +151,7 @@ export function ExpenseDashboardCharts({ expenses }: ExpenseDashboardChartsProps
             </div>
 
             <div className="mt-4 pt-3 border-t border-border-subtle flex flex-wrap gap-x-4 gap-y-2">
-              {pieData.slice(0, 5).map((entry, idx) => (
+              {pieData.slice(0, 6).map((entry, idx) => (
                 <div key={entry.name} className="flex items-center gap-1.5 text-xs text-fg-muted">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -163,16 +166,16 @@ export function ExpenseDashboardCharts({ expenses }: ExpenseDashboardChartsProps
       </section>
 
       {/* Spending Velocity */}
-      <section className="p-6 rounded-2xl border border-border-subtle bg-surface flex flex-col">
+      <section className="p-6 rounded-[20px] border border-border-subtle bg-surface flex flex-col">
         <div className="flex items-baseline justify-between mb-4">
-          <h2 className="text-base font-semibold tracking-tight text-fg-primary">
-            Spending velocity
+          <h2 className="text-[15px] font-semibold tracking-tight text-fg-primary">
+            Daily trend
           </h2>
-          <span className="text-xs font-medium text-fg-muted">Daily total</span>
+          <span className="text-xs font-medium text-fg-muted">Your share</span>
         </div>
 
         {!hasData ? (
-          <div className="h-44 flex items-center justify-center rounded-xl bg-surface-sunken/60 text-sm text-fg-muted">
+          <div className="h-44 flex items-center justify-center rounded-2xl bg-surface-sunken/70 text-[13px] text-fg-muted">
             Daily spending trends appear here
           </div>
         ) : (
@@ -198,7 +201,7 @@ export function ExpenseDashboardCharts({ expenses }: ExpenseDashboardChartsProps
                     return (
                       <div className="px-3 py-2 rounded-xl bg-surface border border-border-strong text-xs">
                         <p className="text-fg-muted">{data.payload.date}</p>
-                        <p className="text-negative tabular-nums font-semibold mt-0.5">
+                        <p className="text-brand-accent tabular-nums font-semibold mt-0.5">
                           ₹{Number(data.value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </p>
                       </div>
